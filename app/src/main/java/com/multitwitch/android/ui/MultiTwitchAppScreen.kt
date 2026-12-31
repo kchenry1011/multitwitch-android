@@ -81,6 +81,8 @@ fun MultiTwitchAppScreen(
     onSelectStreamOnTv: (String) -> Unit,
     onToggleFocus: (String) -> Unit,
     onCycleTvFocus: (Int) -> Unit,
+    onToggleFavoriteSource: (StreamSource) -> Unit,
+    onToggleFavoriteById: (String) -> Unit,
     onReloadStream: (String) -> Unit,
     onRemoveStream: (String) -> Unit,
     onToggleChat: () -> Unit,
@@ -116,6 +118,7 @@ fun MultiTwitchAppScreen(
 ) {
     val isRemoteTvConnected = tvRemoteState.isConnected || castState.isConnected
     val remoteDeviceName = tvRemoteState.connectedTv?.name ?: castState.deviceName ?: "TV"
+    val favoriteIds = remember(uiState.favorites) { uiState.favorites.map { it.id }.toSet() }
     val onDisconnectActiveTv: () -> Unit = {
         if (tvRemoteState.isConnected) onDisconnectTvRemote()
         if (castState.isConnected) onDisconnectCast()
@@ -200,11 +203,13 @@ fun MultiTwitchAppScreen(
         if (uiState.streams.isEmpty()) {
             WelcomeScreen(
                 lastSavedSources = uiState.lastSavedSources,
+                favorites = uiState.favorites,
                 isTwitchLoggedIn = uiState.isTwitchLoggedIn,
                 isTvConnected = isRemoteTvConnected,
                 connectedTvName = if (isRemoteTvConnected) remoteDeviceName else null,
                 onStartWatching = onSetSources,
                 onResumeLastSession = onResumeLastSession,
+                onToggleFavorite = onToggleFavoriteSource,
                 onOpenYouTubePicker = onOpenYouTubePicker,
                 onOpenAccount = onOpenAccount,
                 onOpenTvConnect = onOpenTvConnect
@@ -243,12 +248,14 @@ fun MultiTwitchAppScreen(
                     CastRemoteControlPanel(
                         deviceName = remoteDeviceName,
                         streams = uiState.streams,
+                        favoriteIds = favoriteIds,
                         focusedStreamId = uiState.focusedStreamId,
                         onSelectStreamOnTv = onSelectStreamOnTv,
                         onToggleFocus = onToggleFocus,
                         onCycleTvFocus = onCycleTvFocus,
                         onToggleMute = onToggleMute,
                         onSoloAudio = onSoloAudio,
+                        onToggleFavorite = onToggleFavoriteById,
                         onReloadOnTv = onReloadStream,
                         onDisconnect = onDisconnectActiveTv
                     )
@@ -285,6 +292,7 @@ fun MultiTwitchAppScreen(
                             if (usePortraitSingleSwipe) {
                                 SingleSwipeStreamView(
                                     streams = uiState.streams,
+                                    favoriteIds = favoriteIds,
                                     activeStreamId = uiState.activeSingleStreamId,
                                     showOverlays = uiState.showOverlays,
                                     webViewPool = webViewPool,
@@ -292,6 +300,7 @@ fun MultiTwitchAppScreen(
                                     onStreamOfflineChanged = onStreamOfflineChanged,
                                     onStreamTitleChanged = onStreamTitleChanged,
                                     onToggleMute = onToggleMute,
+                                    onToggleFavorite = onToggleFavoriteById,
                                     onReloadStream = onReloadStream,
                                     onRemoveStream = onRemoveStream,
                                     onSelectStream = onSelectSingleStream,
@@ -301,6 +310,7 @@ fun MultiTwitchAppScreen(
                             } else {
                                 MultiTwitchStreamGrid(
                                     streams = uiState.streams,
+                                    favoriteIds = favoriteIds,
                                     focusedStreamId = uiState.focusedStreamId,
                                     showOverlays = uiState.showOverlays,
                                     webViewPool = webViewPool,
@@ -310,6 +320,7 @@ fun MultiTwitchAppScreen(
                                     onToggleMute = onToggleMute,
                                     onSoloAudio = onSoloAudio,
                                     onToggleFocus = onToggleFocus,
+                                    onToggleFavorite = onToggleFavoriteById,
                                     onReloadStream = onReloadStream,
                                     onRemoveStream = onRemoveStream
                                 )
@@ -524,7 +535,9 @@ fun MultiTwitchAppScreen(
         if (uiState.showStreamEditor) {
             ChangeStreamsDialog(
                 currentStreams = uiState.streams,
+                favorites = uiState.favorites,
                 onDismiss = onDismissStreamEditor,
+                onToggleFavorite = onToggleFavoriteSource,
                 onOpenYouTubePicker = {
                     onDismissStreamEditor()
                     onOpenYouTubePicker()

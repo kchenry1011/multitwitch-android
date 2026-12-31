@@ -44,6 +44,7 @@ import com.multitwitch.android.ui.theme.YouTubeRed
 @Composable
 fun MultiTwitchStreamGrid(
     streams: List<StreamItem>,
+    favoriteIds: Set<String> = emptySet(),
     focusedStreamId: String?,
     showOverlays: Boolean,
     webViewPool: TwitchWebViewPool,
@@ -53,6 +54,7 @@ fun MultiTwitchStreamGrid(
     onToggleMute: (String) -> Unit,
     onSoloAudio: (String) -> Unit,
     onToggleFocus: (String) -> Unit,
+    onToggleFavorite: (String) -> Unit = {},
     onReloadStream: (String) -> Unit,
     onRemoveStream: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -74,6 +76,7 @@ fun MultiTwitchStreamGrid(
                 key(stream.id) {
                     StreamTile(
                         stream = stream,
+                        isFavorite = stream.id in favoriteIds,
                         isFocused = focusedStreamId == stream.id,
                         hasMultipleStreams = streams.size > 1,
                         showOverlay = showOverlays,
@@ -84,6 +87,7 @@ fun MultiTwitchStreamGrid(
                         onToggleMute = { onToggleMute(stream.id) },
                         onSoloAudio = { onSoloAudio(stream.id) },
                         onToggleFocus = { onToggleFocus(stream.id) },
+                        onToggleFavorite = { onToggleFavorite(stream.id) },
                         onReload = { onReloadStream(stream.id) },
                         onRemove = { onRemoveStream(stream.id) }
                     )
@@ -117,6 +121,7 @@ fun MultiTwitchStreamGrid(
 @Composable
 private fun StreamTile(
     stream: StreamItem,
+    isFavorite: Boolean,
     isFocused: Boolean,
     hasMultipleStreams: Boolean,
     showOverlay: Boolean,
@@ -127,6 +132,7 @@ private fun StreamTile(
     onToggleMute: () -> Unit,
     onSoloAudio: () -> Unit,
     onToggleFocus: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onReload: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -241,6 +247,13 @@ private fun StreamTile(
                         onClick = onToggleFocus
                     )
                 }
+
+                TileIconButton(
+                    icon = if (isFavorite) AppIcons.Star else AppIcons.StarOutline,
+                    contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites",
+                    tint = if (isFavorite) Color(0xFFFACC15) else TwitchTextSecondary,
+                    onClick = onToggleFavorite
+                )
 
                 TileIconButton(
                     icon = AppIcons.Refresh,

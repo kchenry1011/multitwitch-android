@@ -101,6 +101,7 @@ class SwipeInterceptFrameLayout(
 @Composable
 fun SingleSwipeStreamView(
     streams: List<StreamItem>,
+    favoriteIds: Set<String> = emptySet(),
     activeStreamId: String?,
     showOverlays: Boolean,
     webViewPool: TwitchWebViewPool,
@@ -108,6 +109,7 @@ fun SingleSwipeStreamView(
     onStreamOfflineChanged: (String, Boolean) -> Unit,
     onStreamTitleChanged: (String, String) -> Unit,
     onToggleMute: (String) -> Unit,
+    onToggleFavorite: (String) -> Unit = {},
     onReloadStream: (String) -> Unit,
     onRemoveStream: (String) -> Unit,
     onSelectStream: (String) -> Unit,
@@ -225,6 +227,13 @@ fun SingleSwipeStreamView(
                         contentDescription = if (activeStream.isMuted) "Unmute" else "Mute",
                         tint = if (activeStream.isMuted) TwitchTextSecondary else platformAccent,
                         onClick = { onToggleMute(activeStream.id) }
+                    )
+                    val isFavorite = activeStream.id in favoriteIds
+                    SingleOverlayButton(
+                        icon = if (isFavorite) AppIcons.Star else AppIcons.StarOutline,
+                        contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites",
+                        tint = if (isFavorite) Color(0xFFFACC15) else TwitchTextSecondary,
+                        onClick = { onToggleFavorite(activeStream.id) }
                     )
                     SingleOverlayButton(
                         icon = AppIcons.Refresh,

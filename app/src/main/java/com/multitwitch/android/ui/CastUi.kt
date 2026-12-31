@@ -110,12 +110,14 @@ fun CastTopBarButton(
 fun CastRemoteControlPanel(
     deviceName: String,
     streams: List<StreamItem>,
+    favoriteIds: Set<String>,
     focusedStreamId: String?,
     onSelectStreamOnTv: (String) -> Unit,
     onToggleFocus: (String) -> Unit,
     onCycleTvFocus: (Int) -> Unit,
     onToggleMute: (String) -> Unit,
     onSoloAudio: (String) -> Unit,
+    onToggleFavorite: (String) -> Unit,
     onReloadOnTv: (String) -> Unit,
     onDisconnect: () -> Unit,
     modifier: Modifier = Modifier
@@ -289,6 +291,13 @@ fun CastRemoteControlPanel(
                             onClick = { onToggleFocus(stream.id) }
                         )
                     }
+                    val isFavorite = stream.id in favoriteIds
+                    CastMiniBtn(
+                        icon = if (isFavorite) AppIcons.Star else AppIcons.StarOutline,
+                        desc = if (isFavorite) "Remove from favorites" else "Add to favorites",
+                        tint = if (isFavorite) Color(0xFFFACC15) else TwitchTextSecondary,
+                        onClick = { onToggleFavorite(stream.id) }
+                    )
                     CastMiniBtn(
                         icon = AppIcons.Refresh,
                         desc = "Reload on TV",

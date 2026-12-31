@@ -2,6 +2,7 @@ package com.multitwitch.android.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,11 +65,13 @@ import com.multitwitch.android.ui.theme.YouTubeRed
 @Composable
 fun WelcomeScreen(
     lastSavedSources: List<StreamSource>,
+    favorites: List<StreamSource>,
     isTwitchLoggedIn: Boolean,
     isTvConnected: Boolean,
     connectedTvName: String?,
     onStartWatching: (List<StreamSource>) -> Unit,
     onResumeLastSession: () -> Unit,
+    onToggleFavorite: (StreamSource) -> Unit,
     onOpenYouTubePicker: () -> Unit,
     onOpenAccount: () -> Unit,
     onOpenTvConnect: () -> Unit,
@@ -174,6 +177,8 @@ fun WelcomeScreen(
                 )
             )
 
+            val favoriteIds = favorites.map { it.id }.toSet()
+
             if (pendingSources.isNotEmpty()) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -184,10 +189,28 @@ fun WelcomeScreen(
                         StreamSourceChip(
                             label = source.defaultDisplayName,
                             platform = source.platform,
+                            isFavorite = source.id in favoriteIds,
+                            onToggleFavorite = { onToggleFavorite(source) },
                             onRemove = { pendingSources.remove(source) }
                         )
                     }
                 }
+            }
+
+            if (favorites.isNotEmpty()) {
+                FavoritesQuickPickSection(
+                    favorites = favorites,
+                    selectedIds = pendingSources.map { it.id }.toSet(),
+                    onToggleSelect = { fav ->
+                        val existing = pendingSources.firstOrNull { it.id == fav.id }
+                        if (existing != null) {
+                            pendingSources.remove(existing)
+                        } else {
+                            pendingSources.add(fav)
+                        }
+                    },
+                    onUnfavorite = onToggleFavorite
+                )
             }
 
             val combinedCount = (pendingSources + ChannelParser.parseSources(inputText)).distinctBy { it.id }.size
@@ -281,7 +304,9 @@ fun WelcomeScreen(
 @Composable
 fun ChangeStreamsDialog(
     currentStreams: List<StreamItem>,
+    favorites: List<StreamSource>,
     onDismiss: () -> Unit,
+    onToggleFavorite: (StreamSource) -> Unit,
     onOpenYouTubePicker: () -> Unit,
     onApply: (List<StreamSource>) -> Unit
 ) {
@@ -291,6 +316,7 @@ fun ChangeStreamsDialog(
             addAll(currentStreams.map { StreamSource(it.platform, it.sourceId, it.displayName) })
         }
     }
+    val favoriteIds = favorites.map { it.id }.toSet()
 
     fun addFromInput() {
         val parsed = ChannelParser.parseSources(inputText)
@@ -315,7 +341,10 @@ fun ChangeStreamsDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
@@ -387,10 +416,28 @@ fun ChangeStreamsDialog(
                             StreamSourceChip(
                                 label = source.defaultDisplayName,
                                 platform = source.platform,
+                                isFavorite = source.id in favoriteIds,
+                                onToggleFavorite = { onToggleFavorite(source) },
                                 onRemove = { editableSources.remove(source) }
                             )
                         }
                     }
+                }
+
+                if (favorites.isNotEmpty()) {
+                    FavoritesQuickPickSection(
+                        favorites = favorites,
+                        selectedIds = editableSources.map { it.id }.toSet(),
+                        onToggleSelect = { fav ->
+                            val existing = editableSources.firstOrNull { it.id == fav.id }
+                            if (existing != null) {
+                                editableSources.remove(existing)
+                            } else {
+                                editableSources.add(fav)
+                            }
+                        },
+                        onUnfavorite = onToggleFavorite
+                    )
                 }
             }
         },
@@ -417,16 +464,104 @@ fun ChangeStreamsDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FavoritesQuickPickSection(
+    favorites: List<StreamSource>,
+    selectedIds: Set<String>,
+    onToggleSelect: (StreamSource) -> Unit,
+    onUnfavorite: (StreamSource) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = AppIcons.Star,
+                contentDescription = null,
+                tint = Color(0xFFFACC15),
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = "Favorites",
+                color = TwitchTextSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            for (fav in favorites) {
+                val isSelected = fav.id in selectedIds
+                val accent = if (fav.platform == StreamPlatform.YOUTUBE) YouTubeRed else TwitchPurple
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 220.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isSelected) accent.copy(alpha = 0.22f) else TwitchSurface)
+                        .border(
+                            BorderStroke(1.dp, if (isSelected) accent else TwitchBorder),
+                            RoundedCornerShape(16.dp)
+                        )
+                        .clickable { onToggleSelect(fav) }
+                        .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                    )
+                    Text(
+                        text = fav.defaultDisplayName,
+                        color = TwitchTextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .clickable { onUnfavorite(fav) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Star,
+                            contentDescription = "Remove ${fav.defaultDisplayName} from favorites",
+                            tint = Color(0xFFFACC15),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun StreamSourceChip(
     label: String,
     platform: StreamPlatform,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onRemove: () -> Unit
 ) {
     val dotColor = if (platform == StreamPlatform.YOUTUBE) YouTubeRed else TwitchPurple
     Row(
         modifier = Modifier
-            .widthIn(max = 220.dp)
+            .widthIn(max = 240.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(TwitchSurfaceHigh)
             .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
@@ -448,6 +583,20 @@ private fun StreamSourceChip(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)
         )
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onToggleFavorite),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isFavorite) AppIcons.Star else AppIcons.StarOutline,
+                contentDescription = if (isFavorite) "Remove $label from favorites" else "Favorite $label",
+                tint = if (isFavorite) Color(0xFFFACC15) else TwitchTextSecondary,
+                modifier = Modifier.size(14.dp)
+            )
+        }
         Box(
             modifier = Modifier
                 .size(20.dp)

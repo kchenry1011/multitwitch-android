@@ -42,7 +42,8 @@ data class MultiTwitchUiState(
     val showCastSetupDialog: Boolean = false,
     val showTvConnectDialog: Boolean = false,
     val isTwitchLoggedIn: Boolean = false,
-    val lastSavedSources: List<StreamSource> = emptyList()
+    val lastSavedSources: List<StreamSource> = emptyList(),
+    val favorites: List<StreamSource> = emptyList()
 )
 
 class MultiTwitchViewModel(application: Application) : AndroidViewModel(application) {
@@ -63,7 +64,8 @@ class MultiTwitchViewModel(application: Application) : AndroidViewModel(applicat
             } else {
                 PortraitLayoutMode.GRID
             },
-            lastSavedSources = prefs.getLastSources()
+            lastSavedSources = prefs.getLastSources(),
+            favorites = prefs.getFavorites()
         )
     )
     val uiState: StateFlow<MultiTwitchUiState> = _uiState.asStateFlow()
@@ -247,12 +249,50 @@ class MultiTwitchViewModel(application: Application) : AndroidViewModel(applicat
     fun onStreamTitleChanged(streamId: String, title: String) {
         if (title.isBlank()) return
         _uiState.update { state ->
+            val updatedFavorites = if (state.favorites.any { it.id == streamId }) {
+                state.favorites.map { fav ->
+                    if (fav.id == streamId) fav.copy(initialTitle = title) else fav
+                }.also { prefs.saveFavorites(it) }
+            } else {
+                state.favorites
+            }
             state.copy(
                 streams = state.streams.map {
                     if (it.id == streamId) it.copy(displayName = title) else it
-                }
+                },
+                favorites = updatedFavorites
             )
         }
+    }
+
+    fun toggleFavorite(source: StreamSource) {
+        _uiState.update { state ->
+            val exists = state.favorites.any { it.id == source.id }
+            val updated = if (exists) {
+                state.favorites.filterNot { it.id == source.id }
+            } else {
+                state.favorites + source
+            }
+            prefs.saveFavorites(updated)
+            state.copy(favorites = updated)
+        }
+    }
+
+    fun toggleFavoriteById(streamId: String) {
+        val state = _uiState.value
+        val existingFav = state.favorites.firstOrNull { it.id == streamId }
+        if (existingFav != null) {
+            toggleFavorite(existingFav)
+            return
+        }
+        val activeStream = state.streams.firstOrNull { it.id == streamId } ?: return
+        toggleFavorite(
+            StreamSource(
+                platform = activeStream.platform,
+                sourceId = activeStream.sourceId,
+                initialTitle = activeStream.displayName
+            )
+        )
     }
 
     fun toggleChat() {

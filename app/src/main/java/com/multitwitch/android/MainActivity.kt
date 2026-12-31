@@ -259,6 +259,8 @@ class MainActivity : AppCompatActivity() {
                             viewModel.soloAudio(nextId)
                         }
                     },
+                    onToggleFavoriteSource = { source -> viewModel.toggleFavorite(source) },
+                    onToggleFavoriteById = { id -> viewModel.toggleFavoriteById(id) },
                     onReloadStream = { id ->
                         when {
                             tvRemoteState.isConnected -> remote.reloadStream(id)

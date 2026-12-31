@@ -3,6 +3,8 @@ package com.multitwitch.android.data
 import android.content.Context
 import com.multitwitch.android.model.ChannelParser
 import com.multitwitch.android.model.StreamSource
+import org.json.JSONArray
+import org.json.JSONObject
 
 class StreamPreferences(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -19,6 +21,40 @@ class StreamPreferences(context: Context) {
         prefs.edit()
             .putString(KEY_LAST_CHANNELS, sources.joinToString(",") { it.id })
             .apply()
+    }
+
+    fun getFavorites(): List<StreamSource> {
+        val raw = prefs.getString(KEY_FAVORITES, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val result = ArrayList<StreamSource>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                val title = obj.optString("title", "").trim().takeIf { it.isNotBlank() }
+                val parsed = ChannelParser.parseStoredId(id) ?: continue
+                result.add(
+                    if (title != null) parsed.copy(initialTitle = title) else parsed
+                )
+            }
+            result.distinctBy { it.id }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveFavorites(favorites: List<StreamSource>) {
+        val arr = JSONArray()
+        for (fav in favorites.distinctBy { it.id }) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", fav.id)
+                    put("title", fav.defaultDisplayName)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_FAVORITES, arr.toString()).apply()
     }
 
     fun isChatVisible(): Boolean = prefs.getBoolean(KEY_SHOW_CHAT, true)
@@ -73,5 +109,6 @@ class StreamPreferences(context: Context) {
         private const val KEY_LANDSCAPE_CHAT_LEFT = "landscape_chat_left"
         private const val KEY_CAST_APP_ID = "cast_app_id"
         private const val KEY_LAST_TV_HOST = "last_tv_host"
+        private const val KEY_FAVORITES = "favorite_sources"
     }
 }
