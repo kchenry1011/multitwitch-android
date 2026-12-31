@@ -111,6 +111,7 @@ fun CastRemoteControlPanel(
     castState: CastUiState,
     streams: List<StreamItem>,
     focusedStreamId: String?,
+    onSelectStreamOnTv: (String) -> Unit,
     onToggleFocus: (String) -> Unit,
     onCycleTvFocus: (Int) -> Unit,
     onToggleMute: (String) -> Unit,
@@ -246,9 +247,9 @@ fun CastRemoteControlPanel(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (isFocused) accent.copy(alpha = 0.18f) else TwitchBg)
+                        .background(if (!stream.isMuted) accent.copy(alpha = 0.18f) else TwitchBg)
                         .border(BorderStroke(1.dp, borderColor), RoundedCornerShape(10.dp))
-                        .clickable { onToggleFocus(stream.id) }
+                        .clickable { onSelectStreamOnTv(stream.id) }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)

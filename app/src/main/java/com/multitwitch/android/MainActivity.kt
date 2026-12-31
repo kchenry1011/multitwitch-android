@@ -128,10 +128,22 @@ class MainActivity : AppCompatActivity() {
                     },
                     onSoloAudio = { id ->
                         val muteStates = viewModel.soloAudio(id)
+                        viewModel.selectChatStream(id)
                         if (!castState.isConnected) {
                             muteStates.forEach { (streamId, muted) ->
                                 webViewPool.setMuted(streamId, muted)
                             }
+                        }
+                    },
+                    onSelectStreamOnTv = { id ->
+                        // Switch TV audio + phone chat to this stream without zooming out of Grid.
+                        // If TV is already in Focus mode, switch the focused stream too.
+                        viewModel.soloAudio(id)
+                        viewModel.selectChatStream(id)
+                        if (viewModel.uiState.value.focusedStreamId != null &&
+                            viewModel.uiState.value.focusedStreamId != id
+                        ) {
+                            viewModel.toggleFocus(id)
                         }
                     },
                     onToggleFocus = { id ->
