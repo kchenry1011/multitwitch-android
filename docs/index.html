@@ -307,13 +307,26 @@
           channel: entry.sourceId,
           parent: [hostName],
           autoplay: true,
-          muted: entry.isMuted
+          // Always initialize muted so Chromecast Chromium never blocks autoplay;
+          // we unmute the active audio stream once PLAYING starts.
+          muted: true
         });
         entry.player = player;
 
         player.addEventListener(Twitch.Player.READY, () => {
           entry.ready = true;
-          applyEntryPlaybackState(entry);
+          startAndSyncEntry(entry);
+        });
+
+        player.addEventListener(Twitch.Player.PLAYING, () => {
+          if (!entry.isPaused && !entry.isMuted) {
+            try {
+              player.setMuted(false);
+              if (player.getVolume && player.getVolume() < 0.05) {
+                player.setVolume(1.0);
+              }
+            } catch (e) {}
+          }
         });
       }
 
@@ -335,7 +348,8 @@
             videoId: entry.sourceId,
             playerVars: {
               autoplay: 1,
-              mute: entry.isMuted ? 1 : 0,
+              // Always start muted to pass Chromecast autoplay policy, then unmute on PLAYING
+              mute: 1,
               playsinline: 1,
               enablejsapi: 1,
               rel: 0,
@@ -361,7 +375,17 @@
                     entry.nameEl.textContent = data.title;
                   }
                 } catch (e) {}
-                applyEntryPlaybackState(entry);
+                startAndSyncEntry(entry);
+              },
+              onStateChange: (ev) => {
+                if (ev.data === 1 && !entry.isPaused && !entry.isMuted) {
+                  try {
+                    ev.target.unMute();
+                    if (ev.target.getVolume && ev.target.getVolume() < 5) {
+                      ev.target.setVolume(100);
+                    }
+                  } catch (e) {}
+                }
               }
             }
           });
@@ -373,6 +397,54 @@
         } else {
           ytQueue.push(init);
         }
+      }
+
+      function startAndSyncEntry(entry) {
+        if (!entry.player || !entry.ready) return;
+        if (entry.isPaused) {
+          applyEntryPlaybackState(entry);
+          return;
+        }
+        try {
+          if (entry.platform === 'TWITCH') {
+            entry.player.setMuted(true);
+            entry.player.play();
+            setTimeout(() => {
+              if (!entry.player || entry.isPaused) return;
+              try {
+                if (entry.player.isPaused && entry.player.isPaused()) {
+                  entry.player.setMuted(true);
+                  entry.player.play();
+                }
+                if (!entry.isMuted) {
+                  entry.player.setMuted(false);
+                  if (entry.player.getVolume && entry.player.getVolume() < 0.05) {
+                    entry.player.setVolume(1.0);
+                  }
+                }
+              } catch (e) {}
+            }, 600);
+          } else if (entry.platform === 'YOUTUBE') {
+            entry.player.mute();
+            entry.player.playVideo();
+            setTimeout(() => {
+              if (!entry.player || entry.isPaused) return;
+              try {
+                const st = entry.player.getPlayerState && entry.player.getPlayerState();
+                if (st !== 1 && st !== 3) {
+                  entry.player.mute();
+                  entry.player.playVideo();
+                }
+                if (!entry.isMuted) {
+                  entry.player.unMute();
+                  if (entry.player.getVolume && entry.player.getVolume() < 5) {
+                    entry.player.setVolume(100);
+                  }
+                }
+              } catch (e) {}
+            }, 600);
+          }
+        } catch (e) {}
       }
 
       function applyEntryPlaybackState(entry) {
@@ -447,13 +519,19 @@
         // Pause and hide off-screen streams (e.g., when focusing 1 stream on TV)
         entries.forEach((entry, id) => {
           const isVisible = visibleIds.has(id);
+          const wasPaused = entry.isPaused;
           entry.isPaused = !isVisible;
           if (!isVisible) {
             entry.tileEl.classList.add('offscreen');
+            applyEntryPlaybackState(entry);
           } else {
             entry.tileEl.classList.remove('offscreen');
+            if (wasPaused) {
+              startAndSyncEntry(entry);
+            } else {
+              applyEntryPlaybackState(entry);
+            }
           }
-          applyEntryPlaybackState(entry);
           updateEntryVisuals(entry);
         });
 
