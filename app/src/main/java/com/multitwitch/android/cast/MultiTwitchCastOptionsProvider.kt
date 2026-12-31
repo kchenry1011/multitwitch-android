@@ -18,7 +18,6 @@ class MultiTwitchCastOptionsProvider : OptionsProvider {
 
         return CastOptions.Builder()
             .setReceiverApplicationId(appId)
-            .setSupportedNamespaces(listOf(CAST_NAMESPACE))
             .build()
     }
 
