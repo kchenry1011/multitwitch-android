@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=1280, user-scalable=no" />
   <title>MultiTwitch Cast Receiver</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -141,6 +141,20 @@
     #osd-toast.visible {
       opacity: 1;
     }
+
+    #diag-bar {
+      position: fixed;
+      bottom: 8px;
+      left: 12px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.72);
+      color: #ADADB8;
+      font-size: 13px;
+      font-family: monospace;
+      z-index: 25;
+      pointer-events: none;
+    }
   </style>
 </head>
 <body>
@@ -156,6 +170,7 @@
 
   <div id="stage"></div>
   <div id="osd-toast"></div>
+  <div id="diag-bar"></div>
 
   <!-- Google Cast Web Receiver SDK v3 (CAF) -->
   <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
@@ -174,6 +189,15 @@
       const stage = document.getElementById('stage');
       const splash = document.getElementById('splash');
       const osdToast = document.getElementById('osd-toast');
+      const diagBar = document.getElementById('diag-bar');
+
+      function updateDiag() {
+        const parts = ['vp=' + window.innerWidth + 'x' + window.innerHeight + ' dpr=' + (window.devicePixelRatio || 1)];
+        entries.forEach((e) => {
+          parts.push(e.sourceId + ':' + (e.tileW || 0) + 'x' + (e.tileH || 0) + '[' + (e.diagState || 'INIT') + ']');
+        });
+        diagBar.textContent = parts.join(' | ');
+      }
 
       // Active state synced from the Android sender
       let currentStreams = [];
@@ -298,14 +322,20 @@
         });
         entry.player = player;
         entry.hasStartedPlaying = false;
+        entry.diagState = 'MOUNTED';
+        updateDiag();
 
         player.addEventListener(Twitch.Player.READY, () => {
           entry.ready = true;
+          entry.diagState = 'READY';
+          updateDiag();
           startAndSyncEntry(entry);
         });
 
         player.addEventListener(Twitch.Player.PLAYING, () => {
           entry.hasStartedPlaying = true;
+          entry.diagState = 'PLAYING';
+          updateDiag();
           if (!entry.isPaused && !entry.isMuted) {
             setTimeout(() => {
               if (!entry.player || entry.isPaused || entry.isMuted) return;
@@ -319,8 +349,17 @@
           }
         });
 
+        if (Twitch.Player.PAUSE) {
+          player.addEventListener(Twitch.Player.PAUSE, () => {
+            entry.diagState = 'PAUSED';
+            updateDiag();
+          });
+        }
+
         if (Twitch.Player.PLAYBACK_BLOCKED) {
           player.addEventListener(Twitch.Player.PLAYBACK_BLOCKED, () => {
+            entry.diagState = 'BLOCKED';
+            updateDiag();
             if (!entry.isPaused) {
               try {
                 player.setMuted(true);
@@ -613,6 +652,7 @@
           entry.tileEl.style.width = bestW + 'px';
           entry.tileEl.style.height = bestH + 'px';
         });
+        updateDiag();
       }
 
       function applySyncState(payload) {
