@@ -157,7 +157,8 @@ fun MultiTwitchAppScreen(
         isRemoteTvConnected,
         usePortraitSingleSwipe,
         uiState.activeSingleStreamId,
-        uiState.streams.size
+        uiState.focusedStreamId,
+        uiState.streams.map { "${it.id}:${it.isMuted}" }
     ) {
         if (uiState.streams.isEmpty()) return@LaunchedEffect
         if (isRemoteTvConnected) {
@@ -167,7 +168,20 @@ fun MultiTwitchAppScreen(
                 ?.takeIf { id -> uiState.streams.any { it.id == id } }
                 ?: uiState.streams.first().id
             webViewPool.pauseAllExcept(active)
+            webViewPool.setQualityMode(active, "auto")
+        } else if (uiState.focusedStreamId != null) {
+            webViewPool.pauseAllExcept(uiState.focusedStreamId)
+            webViewPool.setQualityMode(uiState.focusedStreamId, "auto")
         } else {
+            val isMultiGrid = uiState.streams.size > 1
+            uiState.streams.forEach { stream ->
+                val qualityMode = when {
+                    !isMultiGrid -> "auto"
+                    stream.isMuted -> "grid_secondary"
+                    else -> "grid_primary"
+                }
+                webViewPool.setQualityMode(stream.id, qualityMode)
+            }
             webViewPool.resumeAll()
         }
     }

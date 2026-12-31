@@ -107,9 +107,21 @@ fun TvReceiverScreen(
         if (focusedStreamId != null && streams.any { it.id == focusedStreamId }) {
             val focused = streams.first { it.id == focusedStreamId }
             webViewPool.pauseAllExcept(focusedStreamId)
+            webViewPool.setQualityMode(focusedStreamId, "auto")
             delay(100)
             webViewPool.ensurePlaying(focusedStreamId, focused.isMuted)
         } else {
+            val isMultiGrid = streams.size > 1
+            // Cap multi-stream tiles so TV hardware decoders stay buttery smooth across all tiles:
+            // audible tile up to 720p, muted sibling tiles at 480p30; single stream gets full Auto (1080p60).
+            streams.forEach { stream ->
+                val qualityMode = when {
+                    !isMultiGrid -> "auto"
+                    stream.isMuted -> "grid_secondary"
+                    else -> "grid_primary"
+                }
+                webViewPool.setQualityMode(stream.id, qualityMode)
+            }
             // 1. Mute all muted tiles first so their WebViews release Android audio focus cleanly
             streams.filter { it.isMuted }.forEach { stream ->
                 webViewPool.setMuted(stream.id, true)

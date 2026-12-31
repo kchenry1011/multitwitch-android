@@ -71,6 +71,7 @@ class MainActivity : AppCompatActivity() {
 
         webViewPool = TwitchWebViewPool(
             context = this,
+            isTvDevice = isTvDevice,
             onLoginRequested = {
                 if (!isTvDevice) {
                     viewModel.setAccountDialogVisible(true)
@@ -133,8 +134,16 @@ class MainActivity : AppCompatActivity() {
                     webViewPool = webViewPool,
                     onStreamReady = { id ->
                         viewModel.onStreamReady(id)
-                        val stream = viewModel.uiState.value.streams.firstOrNull { it.id == id }
+                        val state = viewModel.uiState.value
+                        val stream = state.streams.firstOrNull { it.id == id }
                         if (stream != null) {
+                            val isMultiGrid = state.streams.size > 1 && state.focusedStreamId == null
+                            val qualityMode = when {
+                                !isMultiGrid -> "auto"
+                                stream.isMuted -> "grid_secondary"
+                                else -> "grid_primary"
+                            }
+                            webViewPool.setQualityMode(stream.id, qualityMode)
                             webViewPool.ensurePlaying(stream.id, stream.isMuted)
                         }
                     },

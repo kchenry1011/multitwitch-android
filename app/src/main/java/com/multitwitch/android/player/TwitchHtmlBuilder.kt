@@ -68,6 +68,8 @@ object TwitchHtmlBuilder {
                 (function() {
                   var isReady = false;
                   var desiredMuted = ${if (initiallyMuted) "true" else "false"};
+                  var desiredQualityMode = 'auto';
+                  var lastAppliedQualityGroup = null;
                   var intentionallyPaused = false;
                   var autoResumeCount = 0;
                   var lastAutoResumeAt = 0;
@@ -98,6 +100,82 @@ object TwitchHtmlBuilder {
                       }
                     } catch (e) {}
                   }
+
+                  function parseQualityMeta(q) {
+                    var label = String((q && (q.name || q.group)) || '');
+                    var h = (q && typeof q.height === 'number' && q.height > 0) ? q.height : 0;
+                    if (!h) {
+                      var hm = label.match(/(\d{3,4})p/i);
+                      if (hm) h = parseInt(hm[1], 10);
+                    }
+                    var fps = (q && typeof q.framerate === 'number' && q.framerate > 0) ? q.framerate : 0;
+                    if (!fps) {
+                      var fm = label.match(/p(\d{2})/i);
+                      fps = fm ? parseInt(fm[1], 10) : 30;
+                    }
+                    return { group: q.group, height: h, fps: fps };
+                  }
+
+                  function applyQualityMode(mode) {
+                    desiredQualityMode = mode || 'auto';
+                    if (!player || !isReady) return;
+                    try {
+                      if (desiredQualityMode === 'auto') {
+                        if (lastAppliedQualityGroup !== 'auto') {
+                          player.setQuality('auto');
+                          lastAppliedQualityGroup = 'auto';
+                        }
+                        return;
+                      }
+                      var list = (typeof player.getQualities === 'function') ? player.getQualities() : null;
+                      if (!list || !list.length) return;
+                      var candidates = [];
+                      for (var i = 0; i < list.length; i++) {
+                        var q = list[i];
+                        if (!q || !q.group || q.group === 'auto') continue;
+                        var meta = parseQualityMeta(q);
+                        if (meta.height > 0) candidates.push(meta);
+                      }
+                      if (!candidates.length) return;
+
+                      var maxH = (desiredQualityMode === 'grid_secondary') ? 480 : 720;
+                      var maxFps = (desiredQualityMode === 'grid_secondary') ? 35 : 65;
+
+                      var best = null;
+                      for (var j = 0; j < candidates.length; j++) {
+                        var c = candidates[j];
+                        if (c.height <= maxH && c.fps <= maxFps) {
+                          if (!best || c.height > best.height || (c.height === best.height && c.fps > best.fps)) {
+                            best = c;
+                          }
+                        }
+                      }
+                      if (!best) {
+                        for (var k = 0; k < candidates.length; k++) {
+                          var c2 = candidates[k];
+                          if (c2.height <= maxH && (!best || c2.height > best.height)) {
+                            best = c2;
+                          }
+                        }
+                      }
+                      if (!best) {
+                        candidates.sort(function(a, b) { return a.height - b.height; });
+                        best = candidates[0];
+                      }
+
+                      if (best && best.group) {
+                        var current = (typeof player.getQuality === 'function') ? player.getQuality() : lastAppliedQualityGroup;
+                        if (current !== best.group) {
+                          player.setQuality(best.group);
+                        }
+                        lastAppliedQualityGroup = best.group;
+                      }
+                    } catch (e) {}
+                  }
+
+                  window.mtSetQualityMode = function(mode) {
+                    applyQualityMode(mode);
+                  };
 
                   window.mtSetMuted = function(muted) {
                     applyMute(muted);
@@ -166,12 +244,17 @@ object TwitchHtmlBuilder {
                     player.addEventListener(Twitch.Player.READY, function() {
                       isReady = true;
                       applyMute(desiredMuted);
+                      applyQualityMode(desiredQualityMode);
                       try { player.play(); } catch (e) {}
                       notify('onReady');
                     });
 
                     player.addEventListener(Twitch.Player.PLAYING, function() {
                       autoResumeCount = 0;
+                      applyQualityMode(desiredQualityMode);
+                      setTimeout(function() {
+                        applyQualityMode(desiredQualityMode);
+                      }, 1500);
                     });
 
                     player.addEventListener(Twitch.Player.PAUSE, function() {
@@ -246,6 +329,7 @@ object TwitchHtmlBuilder {
                 (function() {
                   var isReady = false;
                   var desiredMuted = ${if (initiallyMuted) "true" else "false"};
+                  var desiredQualityMode = 'auto';
                   var intentionallyPaused = false;
                   var autoResumeCount = 0;
                   var lastAutoResumeAt = 0;
@@ -288,6 +372,35 @@ object TwitchHtmlBuilder {
                       }
                     } catch (e) {}
                   }
+
+                  function applyQualityMode(mode) {
+                    desiredQualityMode = mode || 'auto';
+                    if (!player || !isReady) return;
+                    try {
+                      var target = 'hd720';
+                      var minQ = 'hd720';
+                      var maxQ = 'hd1080';
+                      if (desiredQualityMode === 'grid_secondary') {
+                        target = 'large';
+                        minQ = 'medium';
+                        maxQ = 'large';
+                      } else if (desiredQualityMode === 'grid_primary') {
+                        target = 'hd720';
+                        minQ = 'large';
+                        maxQ = 'hd720';
+                      }
+                      if (typeof player.setPlaybackQualityRange === 'function') {
+                        player.setPlaybackQualityRange(minQ, maxQ);
+                      }
+                      if (typeof player.setPlaybackQuality === 'function') {
+                        player.setPlaybackQuality(target);
+                      }
+                    } catch (e) {}
+                  }
+
+                  window.mtSetQualityMode = function(mode) {
+                    applyQualityMode(mode);
+                  };
 
                   window.mtSetMuted = function(muted) {
                     applyMute(muted);
@@ -369,6 +482,7 @@ object TwitchHtmlBuilder {
                             }
                           } catch (e) {}
                           applyMute(desiredMuted);
+                          applyQualityMode(desiredQualityMode);
                           try { event.target.playVideo(); } catch (e) {}
                           reportTitle();
                           notify('onReady');
@@ -376,6 +490,7 @@ object TwitchHtmlBuilder {
                         onStateChange: function(event) {
                           if (event.data === 1) {
                             autoResumeCount = 0;
+                            applyQualityMode(desiredQualityMode);
                             reportTitle();
                             notify('onOfflineChanged', false);
                           } else if (event.data === 2) {

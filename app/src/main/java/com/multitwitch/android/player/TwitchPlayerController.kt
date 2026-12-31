@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -54,6 +55,7 @@ class TwitchPlayerBridge(
  */
 class TwitchWebViewPool(
     private val context: Context,
+    private val isTvDevice: Boolean = false,
     private val onLoginRequested: () -> Unit = {},
     private val onAuthStateChanged: (Boolean) -> Unit = {}
 ) {
@@ -267,6 +269,10 @@ class TwitchWebViewPool(
         playerViews[streamId]?.evaluateJavascript("window.mtSetMuted($muted);", null)
     }
 
+    fun setQualityMode(streamId: String, mode: String) {
+        playerViews[streamId]?.evaluateJavascript("window.mtSetQualityMode('$mode');", null)
+    }
+
     fun playChannel(streamId: String) {
         playerViews[streamId]?.let { webView ->
             webView.onResume()
@@ -381,8 +387,20 @@ class TwitchWebViewPool(
         return WebView(context).apply {
             ensureMatchParent(this)
             setBackgroundColor(Color.parseColor("#0E0E10"))
-            isFocusable = true
-            isFocusableInTouchMode = true
+            // Keep sibling player WebViews at equal high priority so Android/Chromium
+            // does not throttle non-focused tiles during multi-stream playback.
+            if (!isChat && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
+            if (!isChat && isTvDevice) {
+                // On Google TV all controls come from the phone remote / D-pad handler;
+                // preventing any single WebView from grabbing View focus keeps all tiles equal.
+                isFocusable = false
+                isFocusableInTouchMode = false
+            } else {
+                isFocusable = true
+                isFocusableInTouchMode = true
+            }
 
             settings.apply {
                 javaScriptEnabled = true
