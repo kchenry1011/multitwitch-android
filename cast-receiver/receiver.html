@@ -29,8 +29,7 @@
       transition: opacity 0.35s ease;
     }
     #splash.hidden {
-      opacity: 0;
-      pointer-events: none;
+      display: none;
     }
     .brand-row {
       display: flex;
@@ -278,7 +277,6 @@
         };
 
         entries.set(stream.id, entry);
-        mountPlayer(entry);
         updateEntryVisuals(entry);
         return entry;
       }
@@ -604,10 +602,12 @@
           }
         }
 
+        const newlyCreated = [];
         for (const stream of nextStreams) {
           let entry = entries.get(stream.id);
           if (!entry) {
             entry = createStreamEntry(stream);
+            newlyCreated.push(entry);
           } else {
             entry.isMuted = !!stream.isMuted;
             if (stream.displayName) {
@@ -617,7 +617,22 @@
           updateEntryVisuals(entry);
         }
 
+        // Size all tiles and hide #splash BEFORE mounting players so Twitch's
+        // embed visibility & size autoplay checks pass immediately.
         optimizeLayout();
+
+        if (newlyCreated.length > 0) {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              newlyCreated.forEach((entry) => {
+                if (entries.has(entry.id) && !entry.player) {
+                  mountPlayer(entry);
+                }
+              });
+            });
+          });
+        }
+
         flashBadges();
 
         if (payload.toast) {
