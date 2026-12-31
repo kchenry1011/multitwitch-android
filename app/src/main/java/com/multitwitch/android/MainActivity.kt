@@ -92,8 +92,9 @@ class MainActivity : AppCompatActivity() {
             context = this,
             onSyncReceived = { cmd ->
                 viewModel.applyRemoteTvSync(cmd.streams, cmd.focusedStreamId)
-                cmd.streams.forEach { stream ->
-                    webViewPool.setMuted(stream.id, stream.isMuted)
+                // Mute first so the old audio tile releases Android audio focus before the new one unmutes
+                cmd.streams.filter { it.isMuted }.forEach { stream ->
+                    webViewPool.setMuted(stream.id, true)
                 }
             },
             onReloadReceived = { streamId ->
@@ -227,8 +228,11 @@ class MainActivity : AppCompatActivity() {
                         val muteStates = viewModel.soloAudio(id)
                         viewModel.selectChatStream(id)
                         if (!isRemoteTvConnected) {
-                            muteStates.forEach { (streamId, muted) ->
-                                webViewPool.setMuted(streamId, muted)
+                            muteStates.filter { it.value }.forEach { (streamId, _) ->
+                                webViewPool.setMuted(streamId, true)
+                            }
+                            muteStates.filter { !it.value }.forEach { (streamId, _) ->
+                                webViewPool.setMuted(streamId, false)
                             }
                         }
                     },
@@ -362,15 +366,16 @@ class MainActivity : AppCompatActivity() {
                         if (state.focusedStreamId != null) {
                             val nextId = viewModel.cycleFocusedStream(delta)
                             if (nextId != null) {
-                                val muteStates = viewModel.soloAudio(nextId)
-                                muteStates.forEach { (id, muted) -> webViewPool.setMuted(id, muted) }
+                                viewModel.soloAudio(nextId)
                             }
                         } else if (state.streams.size > 1) {
                             val currentIdx = state.streams.indexOfFirst { !it.isMuted }.coerceAtLeast(0)
                             val nextIdx = (currentIdx + delta).mod(state.streams.size)
                             val nextId = state.streams[nextIdx].id
                             val muteStates = viewModel.soloAudio(nextId)
-                            muteStates.forEach { (id, muted) -> webViewPool.setMuted(id, muted) }
+                            muteStates.filter { it.value }.forEach { (id, _) ->
+                                webViewPool.setMuted(id, true)
+                            }
                         }
                         return true
                     }

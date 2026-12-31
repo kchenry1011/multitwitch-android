@@ -96,17 +96,32 @@ fun TvReceiverScreen(
         }
     }
 
-    // Pause unfocused streams on TV when Focus mode is active; resume all when back in Grid
-    LaunchedEffect(streams, focusedStreamId) {
+    // Pause unfocused streams on TV when Focus mode is active; when in Grid, mute first,
+    // unmute second, and re-kick playback so Android Chromium audio-focus handoff never leaves
+    // the newly muted sibling stream paused.
+    LaunchedEffect(
+        streams.map { "${it.id}:${it.isMuted}" },
+        focusedStreamId
+    ) {
         if (streams.isEmpty()) return@LaunchedEffect
         if (focusedStreamId != null && streams.any { it.id == focusedStreamId }) {
             val focused = streams.first { it.id == focusedStreamId }
             webViewPool.pauseAllExcept(focusedStreamId)
+            delay(100)
             webViewPool.ensurePlaying(focusedStreamId, focused.isMuted)
         } else {
-            webViewPool.resumeAll()
+            // 1. Mute all muted tiles first so their WebViews release Android audio focus cleanly
+            streams.filter { it.isMuted }.forEach { stream ->
+                webViewPool.setMuted(stream.id, true)
+            }
+            delay(120)
+            // 2. Unmute audible tile(s) and ensure every tile in the grid is actively playing
+            streams.filter { !it.isMuted }.forEach { stream ->
+                webViewPool.ensurePlaying(stream.id, false)
+            }
+            delay(250)
             streams.forEach { stream ->
-                webViewPool.setMuted(stream.id, stream.isMuted)
+                webViewPool.ensurePlaying(stream.id, stream.isMuted)
             }
         }
     }

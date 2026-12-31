@@ -68,6 +68,9 @@ object TwitchHtmlBuilder {
                 (function() {
                   var isReady = false;
                   var desiredMuted = ${if (initiallyMuted) "true" else "false"};
+                  var intentionallyPaused = false;
+                  var autoResumeCount = 0;
+                  var lastAutoResumeAt = 0;
                   var player = null;
 
                   function notify(fnName, arg) {
@@ -101,12 +104,14 @@ object TwitchHtmlBuilder {
                   };
 
                   window.mtPlay = function() {
+                    intentionallyPaused = false;
                     if (player && isReady) {
                       try { player.play(); } catch (e) {}
                     }
                   };
 
                   window.mtEnsurePlaying = function(muted) {
+                    intentionallyPaused = false;
                     applyMute(muted);
                     if (!player || !isReady) return;
                     try {
@@ -114,7 +119,7 @@ object TwitchHtmlBuilder {
                     } catch (e) {}
 
                     setTimeout(function() {
-                      if (!player || !isReady) return;
+                      if (!player || !isReady || intentionallyPaused) return;
                       try {
                         if (typeof player.isPaused === 'function' && player.isPaused()) {
                           player.setMuted(true);
@@ -127,7 +132,7 @@ object TwitchHtmlBuilder {
                     }, 350);
 
                     setTimeout(function() {
-                      if (!player || !isReady) return;
+                      if (!player || !isReady || intentionallyPaused) return;
                       try {
                         if (typeof player.isPaused === 'function' && player.isPaused()) {
                           player.play();
@@ -138,6 +143,7 @@ object TwitchHtmlBuilder {
                   };
 
                   window.mtPause = function() {
+                    intentionallyPaused = true;
                     if (player && isReady) {
                       try { player.pause(); } catch (e) {}
                     }
@@ -162,6 +168,30 @@ object TwitchHtmlBuilder {
                       applyMute(desiredMuted);
                       try { player.play(); } catch (e) {}
                       notify('onReady');
+                    });
+
+                    player.addEventListener(Twitch.Player.PLAYING, function() {
+                      autoResumeCount = 0;
+                    });
+
+                    player.addEventListener(Twitch.Player.PAUSE, function() {
+                      // Android Chromium pauses muted sibling WebViews when another WebView
+                      // unmutes and acquires Android Audio Focus. Auto-resume muted tiles.
+                      if (intentionallyPaused || !desiredMuted || !isReady) return;
+                      var now = Date.now();
+                      if (now - lastAutoResumeAt > 5000) {
+                        autoResumeCount = 0;
+                      }
+                      if (autoResumeCount >= 4) return;
+                      autoResumeCount++;
+                      lastAutoResumeAt = now;
+                      setTimeout(function() {
+                        if (intentionallyPaused || !desiredMuted || !player || !isReady) return;
+                        try {
+                          player.setMuted(true);
+                          player.play();
+                        } catch (e) {}
+                      }, 180);
                     });
 
                     player.addEventListener(Twitch.Player.ONLINE, function() {
@@ -216,6 +246,9 @@ object TwitchHtmlBuilder {
                 (function() {
                   var isReady = false;
                   var desiredMuted = ${if (initiallyMuted) "true" else "false"};
+                  var intentionallyPaused = false;
+                  var autoResumeCount = 0;
+                  var lastAutoResumeAt = 0;
                   var player = null;
 
                   function notify(fnName, arg) {
@@ -261,18 +294,20 @@ object TwitchHtmlBuilder {
                   };
 
                   window.mtPlay = function() {
+                    intentionallyPaused = false;
                     if (player && isReady) {
                       try { player.playVideo(); } catch (e) {}
                     }
                   };
 
                   window.mtEnsurePlaying = function(muted) {
+                    intentionallyPaused = false;
                     applyMute(muted);
                     if (!player || !isReady) return;
                     try { player.playVideo(); } catch (e) {}
 
                     setTimeout(function() {
-                      if (!player || !isReady) return;
+                      if (!player || !isReady || intentionallyPaused) return;
                       try {
                         var st = player.getPlayerState();
                         // 1 = PLAYING, 3 = BUFFERING
@@ -287,7 +322,7 @@ object TwitchHtmlBuilder {
                     }, 350);
 
                     setTimeout(function() {
-                      if (!player || !isReady) return;
+                      if (!player || !isReady || intentionallyPaused) return;
                       try {
                         var st = player.getPlayerState();
                         if (st !== 1 && st !== 3) {
@@ -299,6 +334,7 @@ object TwitchHtmlBuilder {
                   };
 
                   window.mtPause = function() {
+                    intentionallyPaused = true;
                     if (player && isReady) {
                       try { player.pauseVideo(); } catch (e) {}
                     }
@@ -339,8 +375,26 @@ object TwitchHtmlBuilder {
                         },
                         onStateChange: function(event) {
                           if (event.data === 1) {
+                            autoResumeCount = 0;
                             reportTitle();
                             notify('onOfflineChanged', false);
+                          } else if (event.data === 2) {
+                            // Auto-resume muted sibling tiles if Chromium paused them on audio-focus switch
+                            if (intentionallyPaused || !desiredMuted || !isReady) return;
+                            var now = Date.now();
+                            if (now - lastAutoResumeAt > 5000) {
+                              autoResumeCount = 0;
+                            }
+                            if (autoResumeCount >= 4) return;
+                            autoResumeCount++;
+                            lastAutoResumeAt = now;
+                            setTimeout(function() {
+                              if (intentionallyPaused || !desiredMuted || !player || !isReady) return;
+                              try {
+                                player.mute();
+                                player.playVideo();
+                              } catch (e) {}
+                            }, 180);
                           }
                         },
                         onError: function(event) {
