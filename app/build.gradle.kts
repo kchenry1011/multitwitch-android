@@ -17,8 +17,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Optional: hardcode your Google Cast Custom Receiver App ID here (or set it in-app)
-        buildConfigField("String", "CAST_APP_ID", "\"\"")
+        // Google Cast Custom Receiver Application ID
+        buildConfigField("String", "CAST_APP_ID", "\"43E0A6E4\"")
     }
 
     buildTypes {
