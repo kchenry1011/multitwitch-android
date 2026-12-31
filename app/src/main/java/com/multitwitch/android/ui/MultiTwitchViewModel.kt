@@ -40,6 +40,7 @@ data class MultiTwitchUiState(
     val showYouTubePicker: Boolean = false,
     val showAccountDialog: Boolean = false,
     val showCastSetupDialog: Boolean = false,
+    val showTvConnectDialog: Boolean = false,
     val isTwitchLoggedIn: Boolean = false,
     val lastSavedSources: List<StreamSource> = emptyList()
 )
@@ -417,6 +418,42 @@ class MultiTwitchViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setCastSetupDialogVisible(visible: Boolean) {
         _uiState.update { it.copy(showCastSetupDialog = visible) }
+    }
+
+    fun setTvConnectDialogVisible(visible: Boolean) {
+        _uiState.update { it.copy(showTvConnectDialog = visible) }
+    }
+
+    fun applyRemoteTvSync(remoteStreams: List<StreamItem>, focusedStreamId: String?) {
+        _uiState.update { state ->
+            val existingById = state.streams.associateBy { it.id }
+            val merged = remoteStreams.map { incoming ->
+                val prev = existingById[incoming.id]
+                if (prev != null) {
+                    incoming.copy(
+                        isReady = prev.isReady,
+                        isOffline = prev.isOffline
+                    )
+                } else {
+                    incoming
+                }
+            }
+            val ids = merged.map { it.id }
+            state.copy(
+                streams = merged,
+                focusedStreamId = focusedStreamId?.takeIf { it in ids }
+            )
+        }
+    }
+
+    fun clearStreams() {
+        _uiState.update { state ->
+            state.copy(
+                streams = emptyList(),
+                focusedStreamId = null,
+                selectedChatId = null
+            )
+        }
     }
 
     fun setTwitchLoggedIn(loggedIn: Boolean) {

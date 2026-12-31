@@ -108,7 +108,7 @@ fun CastTopBarButton(
 
 @Composable
 fun CastRemoteControlPanel(
-    castState: CastUiState,
+    deviceName: String,
     streams: List<StreamItem>,
     focusedStreamId: String?,
     onSelectStreamOnTv: (String) -> Unit,
@@ -154,7 +154,7 @@ fun CastRemoteControlPanel(
                 }
                 Column {
                     Text(
-                        text = "Casting to ${castState.deviceName ?: "TV"}",
+                        text = "Playing on $deviceName",
                         color = TwitchTextPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,

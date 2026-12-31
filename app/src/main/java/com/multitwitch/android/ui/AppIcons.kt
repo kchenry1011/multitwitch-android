@@ -597,4 +597,31 @@ object AppIcons {
             }
         }
     }
+
+    val Tv: ImageVector by lazy {
+        icon("Tv") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(21f, 3f)
+                horizontalLineTo(3f)
+                curveTo(1.9f, 3f, 1f, 3.9f, 1f, 5f)
+                verticalLineTo(17f)
+                curveTo(1f, 18.1f, 1.9f, 19f, 3f, 19f)
+                horizontalLineTo(8f)
+                verticalLineTo(21f)
+                horizontalLineTo(16f)
+                verticalLineTo(19f)
+                horizontalLineTo(21f)
+                curveTo(22.1f, 19f, 22.99f, 18.1f, 22.99f, 17f)
+                lineTo(23f, 5f)
+                curveTo(23f, 3.9f, 22.1f, 3f, 21f, 3f)
+                close()
+                moveTo(21f, 17f)
+                horizontalLineTo(3f)
+                verticalLineTo(5f)
+                horizontalLineTo(21f)
+                verticalLineTo(17f)
+                close()
+            }
+        }
+    }
 }

@@ -51,6 +51,8 @@ import com.multitwitch.android.layout.GridLayoutCalculator
 import com.multitwitch.android.model.StreamItem
 import com.multitwitch.android.model.StreamSource
 import com.multitwitch.android.player.TwitchWebViewPool
+import com.multitwitch.android.tv.DiscoveredTv
+import com.multitwitch.android.tv.TvRemoteClientState
 import com.multitwitch.android.ui.theme.TwitchBg
 import com.multitwitch.android.ui.theme.TwitchBorder
 import com.multitwitch.android.ui.theme.TwitchPurple
@@ -66,6 +68,7 @@ import kotlin.math.roundToInt
 fun MultiTwitchAppScreen(
     uiState: MultiTwitchUiState,
     castState: CastUiState,
+    tvRemoteState: TvRemoteClientState,
     webViewPool: TwitchWebViewPool,
     onSetSources: (List<StreamSource>) -> Unit,
     onAppendSource: (StreamSource) -> Unit,
@@ -97,6 +100,11 @@ fun MultiTwitchAppScreen(
     onLoginSuccess: () -> Unit,
     onRefreshChats: () -> Unit,
     onSignOut: () -> Unit,
+    onOpenTvConnect: () -> Unit,
+    onDismissTvConnect: () -> Unit,
+    onConnectDiscoveredTv: (DiscoveredTv) -> Unit,
+    onConnectManualTvHost: (String) -> Unit,
+    onDisconnectTvRemote: () -> Unit,
     onOpenCastSetup: () -> Unit,
     onDismissCastSetup: () -> Unit,
     onSaveCastAppId: (String) -> Unit,
@@ -106,6 +114,12 @@ fun MultiTwitchAppScreen(
     onOpenYouTubePicker: () -> Unit,
     onDismissYouTubePicker: () -> Unit
 ) {
+    val isRemoteTvConnected = tvRemoteState.isConnected || castState.isConnected
+    val remoteDeviceName = tvRemoteState.connectedTv?.name ?: castState.deviceName ?: "TV"
+    val onDisconnectActiveTv: () -> Unit = {
+        if (tvRemoteState.isConnected) onDisconnectTvRemote()
+        if (castState.isConnected) onDisconnectCast()
+    }
     // Video-only edge-to-edge view when in Android Picture-in-Picture mode
     if (uiState.isInPipMode && uiState.streams.isNotEmpty()) {
         PipVideoOnlyView(
@@ -135,15 +149,15 @@ fun MultiTwitchAppScreen(
     }
 
     // Pause off-screen streams whenever portrait Single/Swipe mode is active;
-    // resume all when switching back to Grid or rotating to landscape (unless casting to TV).
+    // resume all when switching back to Grid or rotating to landscape (unless playing on TV).
     LaunchedEffect(
-        castState.isConnected,
+        isRemoteTvConnected,
         usePortraitSingleSwipe,
         uiState.activeSingleStreamId,
         uiState.streams.size
     ) {
         if (uiState.streams.isEmpty()) return@LaunchedEffect
-        if (castState.isConnected) {
+        if (isRemoteTvConnected) {
             webViewPool.pausePlayersOnly()
         } else if (usePortraitSingleSwipe) {
             val active = uiState.activeSingleStreamId
@@ -187,16 +201,17 @@ fun MultiTwitchAppScreen(
             WelcomeScreen(
                 lastSavedSources = uiState.lastSavedSources,
                 isTwitchLoggedIn = uiState.isTwitchLoggedIn,
-                castAppIdConfigured = castState.hasCustomAppId,
+                isTvConnected = isRemoteTvConnected,
+                connectedTvName = if (isRemoteTvConnected) remoteDeviceName else null,
                 onStartWatching = onSetSources,
                 onResumeLastSession = onResumeLastSession,
                 onOpenYouTubePicker = onOpenYouTubePicker,
                 onOpenAccount = onOpenAccount,
-                onOpenCastSetup = onOpenCastSetup
+                onOpenTvConnect = onOpenTvConnect
             )
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
-                if (!uiState.isImmersive || castState.isConnected) {
+                if (!uiState.isImmersive || isRemoteTvConnected) {
                     TopControlBar(
                         streamCount = uiState.streams.size,
                         isLandscape = isLandscape,
@@ -206,7 +221,7 @@ fun MultiTwitchAppScreen(
                         landscapeChatOnLeft = uiState.landscapeChatOnLeft,
                         showOverlays = uiState.showOverlays,
                         isTwitchLoggedIn = uiState.isTwitchLoggedIn,
-                        castState = castState,
+                        isTvConnected = isRemoteTvConnected,
                         onOpenStreamEditor = onOpenStreamEditor,
                         onTogglePortraitLayoutMode = onTogglePortraitLayoutMode,
                         onToggleChat = onToggleChat,
@@ -216,17 +231,17 @@ fun MultiTwitchAppScreen(
                         onToggleLandscapeChatSide = onToggleLandscapeChatSide,
                         onToggleOverlays = onToggleOverlays,
                         onOpenAccount = onOpenAccount,
-                        onOpenCastSetup = onOpenCastSetup,
+                        onOpenTvConnect = onOpenTvConnect,
                         onEnterPip = onEnterPip,
                         onEnterImmersive = onToggleImmersive
                     )
                     HorizontalDivider(color = TwitchBorder, thickness = 1.dp)
                 }
 
-                if (castState.isConnected) {
-                    // Phone becomes a dedicated TV Remote + Full-Height Chat screen while casting
+                if (isRemoteTvConnected) {
+                    // Phone becomes a dedicated TV Remote + Full-Height Chat screen while playing on TV
                     CastRemoteControlPanel(
-                        castState = castState,
+                        deviceName = remoteDeviceName,
                         streams = uiState.streams,
                         focusedStreamId = uiState.focusedStreamId,
                         onSelectStreamOnTv = onSelectStreamOnTv,
@@ -235,7 +250,7 @@ fun MultiTwitchAppScreen(
                         onToggleMute = onToggleMute,
                         onSoloAudio = onSoloAudio,
                         onReloadOnTv = onReloadStream,
-                        onDisconnect = onDisconnectCast
+                        onDisconnect = onDisconnectActiveTv
                     )
                     MultiTwitchChatPanel(
                         streams = uiState.streams,
@@ -535,6 +550,19 @@ fun MultiTwitchAppScreen(
             )
         }
 
+        if (uiState.showTvConnectDialog) {
+            SendToTvDialog(
+                tvRemoteState = tvRemoteState,
+                castState = castState,
+                onDismiss = onDismissTvConnect,
+                onConnectDiscoveredTv = onConnectDiscoveredTv,
+                onConnectManualHost = onConnectManualTvHost,
+                onDisconnectTv = onDisconnectTvRemote,
+                onDisconnectCast = onDisconnectCast,
+                onOpenCastSetup = onOpenCastSetup
+            )
+        }
+
         if (uiState.showCastSetupDialog) {
             CastSetupDialog(
                 castState = castState,
@@ -768,7 +796,7 @@ private fun TopControlBar(
     landscapeChatOnLeft: Boolean,
     showOverlays: Boolean,
     isTwitchLoggedIn: Boolean,
-    castState: CastUiState,
+    isTvConnected: Boolean,
     onOpenStreamEditor: () -> Unit,
     onTogglePortraitLayoutMode: () -> Unit,
     onToggleChat: () -> Unit,
@@ -778,7 +806,7 @@ private fun TopControlBar(
     onToggleLandscapeChatSide: () -> Unit,
     onToggleOverlays: () -> Unit,
     onOpenAccount: () -> Unit,
-    onOpenCastSetup: () -> Unit,
+    onOpenTvConnect: () -> Unit,
     onEnterPip: () -> Unit,
     onEnterImmersive: () -> Unit
 ) {
@@ -919,9 +947,9 @@ private fun TopControlBar(
                 }
             }
 
-            CastTopBarButton(
-                castState = castState,
-                onOpenCastSetup = onOpenCastSetup
+            TvConnectTopBarButton(
+                isConnected = isTvConnected,
+                onClick = onOpenTvConnect
             )
 
             TopBarIconButton(

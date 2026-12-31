@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Dark Twitch background -->
+    <path
+        android:fillColor="#0E0E10"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Subtle purple accent bar at bottom -->
+    <path
+        android:fillColor="#9146FF"
+        android:pathData="M0,172h320v8h-320z" />
+    <!-- 2x2 MultiTwitch grid emblem -->
+    <path
+        android:fillColor="#9146FF"
+        android:pathData="M116,44h40v40h-40z" />
+    <path
+        android:fillColor="#BF94FF"
+        android:pathData="M164,44h40v40h-40z" />
+    <path
+        android:fillColor="#BF94FF"
+        android:pathData="M116,92h40v40h-40z" />
+    <path
+        android:fillColor="#9146FF"
+        android:pathData="M164,92h40v40h-40z" />
+    <!-- Play triangle in top-left cell -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M131,56L131,72L144,64Z" />
+</vector>

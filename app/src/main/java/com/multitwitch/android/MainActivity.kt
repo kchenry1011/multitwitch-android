@@ -13,6 +13,7 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -30,17 +31,24 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.multitwitch.android.cast.MultiTwitchCastManager
 import com.multitwitch.android.model.ChannelParser
 import com.multitwitch.android.player.TwitchWebViewPool
+import com.multitwitch.android.tv.TvDeviceInfo
+import com.multitwitch.android.tv.TvRemoteClient
+import com.multitwitch.android.tv.TvRemoteServer
 import com.multitwitch.android.ui.MultiTwitchAppScreen
 import com.multitwitch.android.ui.MultiTwitchUiState
 import com.multitwitch.android.ui.MultiTwitchViewModel
 import com.multitwitch.android.ui.PortraitLayoutMode
+import com.multitwitch.android.ui.TvReceiverScreen
 import com.multitwitch.android.ui.theme.MultiTwitchTheme
 
 class MainActivity : AppCompatActivity() {
 
     private val viewModel: MultiTwitchViewModel by viewModels()
     private lateinit var webViewPool: TwitchWebViewPool
-    private lateinit var castManager: MultiTwitchCastManager
+    private var isTvDevice: Boolean = false
+    private var castManager: MultiTwitchCastManager? = null
+    private var tvRemoteClient: TvRemoteClient? = null
+    private var tvRemoteServer: TvRemoteServer? = null
 
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -59,56 +67,145 @@ class MainActivity : AppCompatActivity() {
         )
         super.onCreate(savedInstanceState)
 
+        isTvDevice = TvDeviceInfo.isTelevision(this)
+
         webViewPool = TwitchWebViewPool(
             context = this,
-            onLoginRequested = { viewModel.setAccountDialogVisible(true) },
+            onLoginRequested = {
+                if (!isTvDevice) {
+                    viewModel.setAccountDialogVisible(true)
+                }
+            },
             onAuthStateChanged = { loggedIn -> viewModel.setTwitchLoggedIn(loggedIn) }
         )
         viewModel.setTwitchLoggedIn(webViewPool.hasTwitchSession())
 
-        castManager = MultiTwitchCastManager(this)
-        castManager.initialize()
+        if (isTvDevice) {
+            setupGoogleTvReceiverMode()
+        } else {
+            setupPhoneMode(intent)
+        }
+    }
 
-        registerPipReceiver()
-        handleIncomingIntent(intent)
+    private fun setupGoogleTvReceiverMode() {
+        val server = TvRemoteServer(
+            context = this,
+            onSyncReceived = { cmd ->
+                viewModel.applyRemoteTvSync(cmd.streams, cmd.focusedStreamId)
+                cmd.streams.forEach { stream ->
+                    webViewPool.setMuted(stream.id, stream.isMuted)
+                }
+            },
+            onReloadReceived = { streamId ->
+                val stream = viewModel.uiState.value.streams.firstOrNull { it.id == streamId }
+                if (stream != null) {
+                    webViewPool.reloadPlayer(stream)
+                }
+            },
+            onStopReceived = {
+                viewModel.clearStreams()
+                webViewPool.retainOnly(emptySet())
+            }
+        )
+        tvRemoteServer = server
+        server.start()
 
         setContent {
             MultiTwitchTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                val castState by castManager.castState.collectAsStateWithLifecycle()
+
+                LaunchedEffect(uiState.streams) {
+                    val activeIds = uiState.streams.map { it.id }.toSet()
+                    webViewPool.retainOnly(activeIds)
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+
+                LaunchedEffect(Unit) {
+                    applyImmersiveMode(true)
+                }
+
+                TvReceiverScreen(
+                    deviceName = server.deviceName,
+                    serverPort = server.boundPort,
+                    streams = uiState.streams,
+                    focusedStreamId = uiState.focusedStreamId,
+                    webViewPool = webViewPool,
+                    onStreamReady = { id ->
+                        viewModel.onStreamReady(id)
+                        val stream = viewModel.uiState.value.streams.firstOrNull { it.id == id }
+                        if (stream != null) {
+                            webViewPool.ensurePlaying(stream.id, stream.isMuted)
+                        }
+                    },
+                    onStreamOfflineChanged = { id, offline ->
+                        viewModel.onStreamOfflineChanged(id, offline)
+                    },
+                    onStreamTitleChanged = { id, title ->
+                        viewModel.onStreamTitleChanged(id, title)
+                    }
+                )
+            }
+        }
+    }
+
+    private fun setupPhoneMode(initialIntent: Intent?) {
+        val cast = MultiTwitchCastManager(this).also { it.initialize() }
+        castManager = cast
+
+        val remote = TvRemoteClient(this)
+        tvRemoteClient = remote
+
+        registerPipReceiver()
+        handleIncomingIntent(initialIntent)
+
+        setContent {
+            MultiTwitchTheme {
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                val castState by cast.castState.collectAsStateWithLifecycle()
+                val tvRemoteState by remote.state.collectAsStateWithLifecycle()
+                val isRemoteTvConnected = tvRemoteState.isConnected || castState.isConnected
 
                 LaunchedEffect(
                     uiState.streams,
                     uiState.pipStreamId,
                     uiState.focusedStreamId,
                     uiState.isInPipMode,
-                    castState.isConnected
+                    castState.isConnected,
+                    tvRemoteState.isConnected,
+                    tvRemoteState.connectedTv
                 ) {
                     val activeIds = uiState.streams.map { it.id }.toSet()
                     webViewPool.retainOnly(activeIds)
-                    updatePipParams(uiState, castState.isConnected)
+                    updatePipParams(uiState, isRemoteTvConnected)
 
+                    if (tvRemoteState.isConnected) {
+                        remote.syncState(
+                            streams = uiState.streams,
+                            focusedStreamId = uiState.focusedStreamId
+                        )
+                    }
                     if (castState.isConnected) {
-                        castManager.syncState(
+                        cast.syncState(
                             streams = uiState.streams,
                             focusedStreamId = uiState.focusedStreamId
                         )
                     }
 
-                    if (activeIds.isNotEmpty() && !castState.isConnected) {
+                    if (activeIds.isNotEmpty() && !isRemoteTvConnected) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     } else {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
                 }
 
-                LaunchedEffect(uiState.isImmersive, uiState.isInPipMode, castState.isConnected) {
-                    applyImmersiveMode(uiState.isImmersive && !uiState.isInPipMode && !castState.isConnected)
+                LaunchedEffect(uiState.isImmersive, uiState.isInPipMode, isRemoteTvConnected) {
+                    applyImmersiveMode(uiState.isImmersive && !uiState.isInPipMode && !isRemoteTvConnected)
                 }
 
                 MultiTwitchAppScreen(
                     uiState = uiState,
                     castState = castState,
+                    tvRemoteState = tvRemoteState,
                     webViewPool = webViewPool,
                     onSetSources = { sources -> viewModel.setSources(sources) },
                     onAppendSource = { source -> viewModel.appendSources(listOf(source)) },
@@ -122,14 +219,14 @@ class MainActivity : AppCompatActivity() {
                     },
                     onToggleMute = { id ->
                         val muted = viewModel.toggleMute(id)
-                        if (!castState.isConnected) {
+                        if (!isRemoteTvConnected) {
                             webViewPool.setMuted(id, muted)
                         }
                     },
                     onSoloAudio = { id ->
                         val muteStates = viewModel.soloAudio(id)
                         viewModel.selectChatStream(id)
-                        if (!castState.isConnected) {
+                        if (!isRemoteTvConnected) {
                             muteStates.forEach { (streamId, muted) ->
                                 webViewPool.setMuted(streamId, muted)
                             }
@@ -148,24 +245,25 @@ class MainActivity : AppCompatActivity() {
                     },
                     onToggleFocus = { id ->
                         viewModel.toggleFocus(id)
-                        if (castState.isConnected && viewModel.uiState.value.focusedStreamId != null) {
-                            // Solo audio on TV when focusing a specific stream
+                        if (isRemoteTvConnected && viewModel.uiState.value.focusedStreamId != null) {
                             viewModel.soloAudio(id)
                         }
                     },
                     onCycleTvFocus = { delta ->
                         val nextId = viewModel.cycleFocusedStream(delta)
-                        if (nextId != null && castState.isConnected) {
+                        if (nextId != null && isRemoteTvConnected) {
                             viewModel.soloAudio(nextId)
                         }
                     },
                     onReloadStream = { id ->
-                        if (castState.isConnected) {
-                            castManager.reloadStream(id)
-                        } else {
-                            val stream = uiState.streams.firstOrNull { it.id == id }
-                            if (stream != null) {
-                                webViewPool.reloadPlayer(stream)
+                        when {
+                            tvRemoteState.isConnected -> remote.reloadStream(id)
+                            castState.isConnected -> cast.reloadStream(id)
+                            else -> {
+                                val stream = uiState.streams.firstOrNull { it.id == id }
+                                if (stream != null) {
+                                    webViewPool.reloadPlayer(stream)
+                                }
                             }
                         }
                     },
@@ -190,7 +288,7 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 }
                             }
-                        } else if (!castState.isConnected) {
+                        } else if (!isRemoteTvConnected) {
                             webViewPool.resumeAll()
                         }
                     },
@@ -223,10 +321,28 @@ class MainActivity : AppCompatActivity() {
                             viewModel.setAccountDialogVisible(false)
                         }
                     },
+                    onOpenTvConnect = {
+                        remote.startDiscovery()
+                        viewModel.setTvConnectDialogVisible(true)
+                    },
+                    onDismissTvConnect = { viewModel.setTvConnectDialogVisible(false) },
+                    onConnectDiscoveredTv = { tv ->
+                        if (cast.castState.value.isConnected) cast.disconnect()
+                        remote.connectToTv(tv) {
+                            runOnUiThread { viewModel.setTvConnectDialogVisible(false) }
+                        }
+                    },
+                    onConnectManualTvHost = { host ->
+                        if (cast.castState.value.isConnected) cast.disconnect()
+                        remote.connectToHost(host) {
+                            runOnUiThread { viewModel.setTvConnectDialogVisible(false) }
+                        }
+                    },
+                    onDisconnectTvRemote = { remote.disconnect(stopTvPlayback = true) },
                     onOpenCastSetup = { viewModel.setCastSetupDialogVisible(true) },
                     onDismissCastSetup = { viewModel.setCastSetupDialogVisible(false) },
-                    onSaveCastAppId = { appId -> castManager.saveCustomAppId(appId) },
-                    onDisconnectCast = { castManager.disconnect() },
+                    onSaveCastAppId = { appId -> cast.saveCustomAppId(appId) },
+                    onDisconnectCast = { cast.disconnect() },
                     onOpenStreamEditor = { viewModel.setStreamEditorVisible(true) },
                     onDismissStreamEditor = { viewModel.setStreamEditorVisible(false) },
                     onOpenYouTubePicker = { viewModel.setYouTubePickerVisible(true) },
@@ -236,15 +352,69 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isTvDevice && event.action == KeyEvent.ACTION_DOWN) {
+            val state = viewModel.uiState.value
+            if (state.streams.isNotEmpty()) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        val delta = if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) +1 else -1
+                        if (state.focusedStreamId != null) {
+                            val nextId = viewModel.cycleFocusedStream(delta)
+                            if (nextId != null) {
+                                val muteStates = viewModel.soloAudio(nextId)
+                                muteStates.forEach { (id, muted) -> webViewPool.setMuted(id, muted) }
+                            }
+                        } else if (state.streams.size > 1) {
+                            val currentIdx = state.streams.indexOfFirst { !it.isMuted }.coerceAtLeast(0)
+                            val nextIdx = (currentIdx + delta).mod(state.streams.size)
+                            val nextId = state.streams[nextIdx].id
+                            val muteStates = viewModel.soloAudio(nextId)
+                            muteStates.forEach { (id, muted) -> webViewPool.setMuted(id, muted) }
+                        }
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (state.streams.size > 1) {
+                            val targetId = state.focusedStreamId
+                                ?: state.streams.firstOrNull { !it.isMuted }?.id
+                                ?: state.streams.first().id
+                            viewModel.toggleFocus(targetId)
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_BACK -> {
+                        if (state.focusedStreamId != null) {
+                            viewModel.toggleFocus(state.focusedStreamId)
+                            return true
+                        } else {
+                            viewModel.clearStreams()
+                            webViewPool.retainOnly(emptySet())
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun isPhoneConnectedToTv(): Boolean {
+        return (tvRemoteClient?.state?.value?.isConnected == true) ||
+            (castManager?.castState?.value?.isConnected == true)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        if (!isTvDevice) {
+            handleIncomingIntent(intent)
+        }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !castManager.castState.value.isConnected) {
+        if (!isTvDevice && Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !isPhoneConnectedToTv()) {
             enterPipIfPossible()
         }
     }
@@ -254,6 +424,7 @@ class MainActivity : AppCompatActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isTvDevice) return
         val hadAnyUnmuted = viewModel.uiState.value.streams.any { !it.isMuted }
         val activeId = viewModel.setPipMode(isInPictureInPictureMode)
 
@@ -265,43 +436,64 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             webViewPool.playChannel(activeId)
-            updatePipParams(viewModel.uiState.value, castManager.castState.value.isConnected)
+            updatePipParams(viewModel.uiState.value, isPhoneConnectedToTv())
         } else if (!isInPictureInPictureMode) {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 resumeVisibleStreams()
             }
-            updatePipParams(viewModel.uiState.value, castManager.castState.value.isConnected)
+            updatePipParams(viewModel.uiState.value, isPhoneConnectedToTv())
         }
     }
 
     override fun onStart() {
         super.onStart()
-        castManager.startListening()
-        if (!isInPictureInPictureMode && !castManager.castState.value.isConnected) {
+        if (isTvDevice) {
+            tvRemoteServer?.start()
+            webViewPool.resumeAll()
+            return
+        }
+        castManager?.startListening()
+        tvRemoteClient?.startDiscovery()
+        if (!isInPictureInPictureMode && !isPhoneConnectedToTv()) {
             resumeVisibleStreams()
         }
     }
 
     override fun onStop() {
-        castManager.stopListening()
+        if (isTvDevice) {
+            webViewPool.pauseAll()
+            super.onStop()
+            return
+        }
+        castManager?.stopListening()
+        tvRemoteClient?.stopDiscovery()
         webViewPool.pauseAll()
         super.onStop()
     }
 
     override fun onDestroy() {
-        unregisterReceiver(pipActionReceiver)
+        if (isTvDevice) {
+            tvRemoteServer?.stop()
+        } else {
+            try {
+                unregisterReceiver(pipActionReceiver)
+            } catch (_: Exception) {
+            }
+            tvRemoteClient?.stopDiscovery()
+        }
         webViewPool.destroyAll()
         super.onDestroy()
     }
 
     private fun enterPipIfPossible() {
+        if (isTvDevice) return
         val state = viewModel.uiState.value
-        if (state.streams.isEmpty() || castManager.castState.value.isConnected) return
+        if (state.streams.isEmpty() || isPhoneConnectedToTv()) return
         enterPictureInPictureMode(buildPipParams(state, isCasting = false))
     }
 
     private fun resumeVisibleStreams() {
-        if (castManager.castState.value.isConnected) {
+        if (isPhoneConnectedToTv()) {
             webViewPool.pausePlayersOnly()
             return
         }
@@ -348,7 +540,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         webViewPool.playChannel(nextId)
-        updatePipParams(viewModel.uiState.value, castManager.castState.value.isConnected)
+        updatePipParams(viewModel.uiState.value, isPhoneConnectedToTv())
     }
 
     private fun toggleActivePipMute() {
@@ -356,7 +548,7 @@ class MainActivity : AppCompatActivity() {
         val activeId = resolveActivePipStreamId(state) ?: return
         val muted = viewModel.toggleMute(activeId)
         webViewPool.ensurePlaying(activeId, muted)
-        updatePipParams(viewModel.uiState.value, castManager.castState.value.isConnected)
+        updatePipParams(viewModel.uiState.value, isPhoneConnectedToTv())
     }
 
     private fun resolveActivePipStreamId(state: MultiTwitchUiState): String? {
@@ -367,6 +559,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updatePipParams(state: MultiTwitchUiState, isCasting: Boolean) {
+        if (isTvDevice) return
         try {
             setPictureInPictureParams(buildPipParams(state, isCasting))
         } catch (_: Exception) {

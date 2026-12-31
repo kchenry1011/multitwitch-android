@@ -65,12 +65,13 @@ import com.multitwitch.android.ui.theme.YouTubeRed
 fun WelcomeScreen(
     lastSavedSources: List<StreamSource>,
     isTwitchLoggedIn: Boolean,
-    castAppIdConfigured: Boolean,
+    isTvConnected: Boolean,
+    connectedTvName: String?,
     onStartWatching: (List<StreamSource>) -> Unit,
     onResumeLastSession: () -> Unit,
     onOpenYouTubePicker: () -> Unit,
     onOpenAccount: () -> Unit,
-    onOpenCastSetup: () -> Unit,
+    onOpenTvConnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -261,10 +262,14 @@ fun WelcomeScreen(
                 )
             }
 
-            TextButton(onClick = onOpenCastSetup) {
+            TextButton(onClick = onOpenTvConnect) {
                 Text(
-                    text = if (castAppIdConfigured) "Chromecast Settings (Configured)" else "Set up Chromecast Receiver",
-                    color = TwitchTextSecondary,
+                    text = if (isTvConnected) {
+                        "Connected to ${connectedTvName ?: "TV"}"
+                    } else {
+                        "Connect to Google TV / Chromecast"
+                    },
+                    color = if (isTvConnected) Color(0xFF4ADE80) else TwitchTextSecondary,
                     fontSize = 12.sp
                 )
             }

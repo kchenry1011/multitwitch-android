@@ -57,6 +57,12 @@ class StreamPreferences(context: Context) {
         prefs.edit().putString(KEY_CAST_APP_ID, appId.trim().uppercase()).apply()
     }
 
+    fun getLastTvHost(): String = prefs.getString(KEY_LAST_TV_HOST, "").orEmpty().trim()
+
+    fun setLastTvHost(host: String) {
+        prefs.edit().putString(KEY_LAST_TV_HOST, host.trim()).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "multitwitch_prefs"
         private const val KEY_LAST_CHANNELS = "last_channels"
@@ -66,5 +72,6 @@ class StreamPreferences(context: Context) {
         private const val KEY_CHAT_OVERLAY_ALPHA = "chat_overlay_alpha"
         private const val KEY_LANDSCAPE_CHAT_LEFT = "landscape_chat_left"
         private const val KEY_CAST_APP_ID = "cast_app_id"
+        private const val KEY_LAST_TV_HOST = "last_tv_host"
     }
 }
