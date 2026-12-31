@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 2x2 MultiTwitch grid icon in Twitch purple -->
+    <path
+        android:fillColor="#9146FF"
+        android:pathData="M24,28h27v23h-27z" />
+    <path
+        android:fillColor="#BF94FF"
+        android:pathData="M57,28h27v23h-27z" />
+    <path
+        android:fillColor="#BF94FF"
+        android:pathData="M24,57h27v23h-27z" />
+    <path
+        android:fillColor="#9146FF"
+        android:pathData="M57,57h27v23h-27z" />
+    <!-- Subtle play triangle in top-left cell -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,34.5L34,44.5L43,39.5Z" />
+</vector>

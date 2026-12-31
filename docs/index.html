@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MultiTwitch Cast Receiver</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: #0E0E10;
+      color: #EFEFF1;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    #splash {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      background: radial-gradient(circle at center, #1c162b 0%, #0E0E10 70%);
+      z-index: 5;
+      transition: opacity 0.35s ease;
+    }
+    #splash.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .brand-icon {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      background: #9146FF;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 10px;
+    }
+    .brand-icon span {
+      background: #FFFFFF;
+      border-radius: 3px;
+      opacity: 0.92;
+    }
+    .brand-title {
+      font-size: 46px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+    }
+    .brand-sub {
+      font-size: 20px;
+      color: #ADADB8;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      background-color: #0E0E10;
+    }
+
+    .stream-tile {
+      position: absolute;
+      background: #000000;
+      overflow: hidden;
+      border: 2px solid #26262C;
+      transition: left 0.2s ease, top 0.2s ease, width 0.2s ease, height 0.2s ease;
+    }
+    .stream-tile.active-audio {
+      border-color: #9146FF;
+    }
+    .stream-tile.youtube.active-audio {
+      border-color: #FF0033;
+    }
+    .stream-tile.offscreen {
+      left: -9999px !important;
+      top: -9999px !important;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .player-host, .player-host iframe {
+      width: 100% !important;
+      height: 100% !important;
+      border: 0;
+      display: block;
+    }
+
+    .tile-badge {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 8px;
+      background: rgba(14, 14, 16, 0.78);
+      font-size: 16px;
+      font-weight: 600;
+      color: #EFEFF1;
+      max-width: 75%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 1;
+      transition: opacity 0.4s ease;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .tile-badge.faded {
+      opacity: 0;
+    }
+    .tile-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: #9146FF;
+    }
+    .stream-tile.youtube .tile-dot {
+      background: #FF0033;
+    }
+    .audio-tag {
+      font-size: 13px;
+      color: #BF94FF;
+      font-weight: 700;
+    }
+    .stream-tile.youtube .audio-tag {
+      color: #FF6B81;
+    }
+
+    #osd-toast {
+      position: fixed;
+      top: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 10px 22px;
+      border-radius: 12px;
+      background: rgba(14, 14, 16, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 18px;
+      font-weight: 600;
+      color: #EFEFF1;
+      z-index: 20;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      pointer-events: none;
+    }
+    #osd-toast.visible {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+  <div id="splash">
+    <div class="brand-row">
+      <div class="brand-icon">
+        <span></span><span></span><span></span><span></span>
+      </div>
+      <div class="brand-title">MultiTwitch</div>
+    </div>
+    <div class="brand-sub" id="splash-status">Ready — pick streams on your phone to cast</div>
+  </div>
+
+  <div id="stage"></div>
+  <div id="osd-toast"></div>
+
+  <!-- Google Cast Web Receiver SDK v3 (CAF) -->
+  <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <!-- Twitch Interactive Embed SDK -->
+  <script src="https://player.twitch.tv/js/embed/v1.js"></script>
+
+  <script>
+    (function () {
+      const NAMESPACE = 'urn:x-cast:com.multitwitch.cast';
+      const SPACING = 4;
+      const ASPECT_RATIO = 16 / 9;
+
+      const stage = document.getElementById('stage');
+      const splash = document.getElementById('splash');
+      const osdToast = document.getElementById('osd-toast');
+
+      // Active state synced from the Android sender
+      let currentStreams = [];
+      let focusedStreamId = null;
+      let badgeFadeTimer = null;
+      let toastTimer = null;
+
+      // Live player entries keyed by canonical stream id ("twitch:foo" / "yt:bar")
+      const entries = new Map();
+
+      // Load YouTube IFrame API asynchronously
+      let ytApiReady = false;
+      const ytQueue = [];
+      window.onYouTubeIframeAPIReady = function () {
+        ytApiReady = true;
+        while (ytQueue.length > 0) {
+          const fn = ytQueue.shift();
+          try { fn(); } catch (e) {}
+        }
+      };
+      (function loadYtScript() {
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        document.head.appendChild(tag);
+      })();
+
+      function showToast(text) {
+        if (!text) return;
+        osdToast.textContent = text;
+        osdToast.classList.add('visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => osdToast.classList.remove('visible'), 2500);
+      }
+
+      function flashBadges() {
+        entries.forEach((entry) => {
+          entry.badgeEl.classList.remove('faded');
+        });
+        clearTimeout(badgeFadeTimer);
+        badgeFadeTimer = setTimeout(() => {
+          entries.forEach((entry) => entry.badgeEl.classList.add('faded'));
+        }, 4000);
+      }
+
+      function createStreamEntry(stream) {
+        const tileEl = document.createElement('div');
+        tileEl.className = 'stream-tile' + (stream.platform === 'YOUTUBE' ? ' youtube' : '');
+        tileEl.dataset.streamId = stream.id;
+
+        const hostId = 'player-' + stream.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+        const hostEl = document.createElement('div');
+        hostEl.className = 'player-host';
+        hostEl.id = hostId;
+
+        const badgeEl = document.createElement('div');
+        badgeEl.className = 'tile-badge';
+        const dotEl = document.createElement('span');
+        dotEl.className = 'tile-dot';
+        const nameEl = document.createElement('span');
+        nameEl.textContent = stream.displayName || stream.sourceId;
+        const audioEl = document.createElement('span');
+        audioEl.className = 'audio-tag';
+        badgeEl.appendChild(dotEl);
+        badgeEl.appendChild(nameEl);
+        badgeEl.appendChild(audioEl);
+
+        tileEl.appendChild(hostEl);
+        tileEl.appendChild(badgeEl);
+        stage.appendChild(tileEl);
+
+        const entry = {
+          id: stream.id,
+          platform: stream.platform,
+          sourceId: stream.sourceId,
+          displayName: stream.displayName || stream.sourceId,
+          isMuted: !!stream.isMuted,
+          isPaused: false,
+          ready: false,
+          player: null,
+          tileEl,
+          hostEl,
+          hostId,
+          badgeEl,
+          nameEl,
+          audioEl
+        };
+
+        entries.set(stream.id, entry);
+        mountPlayer(entry);
+        updateEntryVisuals(entry);
+        return entry;
+      }
+
+      function mountPlayer(entry) {
+        entry.hostEl.innerHTML = '';
+        entry.ready = false;
+        entry.player = null;
+
+        if (entry.platform === 'TWITCH') {
+          mountTwitchPlayer(entry);
+        } else if (entry.platform === 'YOUTUBE') {
+          mountYouTubePlayer(entry);
+        }
+      }
+
+      function mountTwitchPlayer(entry) {
+        if (typeof Twitch === 'undefined' || !Twitch.Player) {
+          setTimeout(() => mountTwitchPlayer(entry), 250);
+          return;
+        }
+        const hostName = window.location.hostname || 'localhost';
+        const player = new Twitch.Player(entry.hostId, {
+          width: '100%',
+          height: '100%',
+          channel: entry.sourceId,
+          parent: [hostName],
+          autoplay: true,
+          muted: entry.isMuted
+        });
+        entry.player = player;
+
+        player.addEventListener(Twitch.Player.READY, () => {
+          entry.ready = true;
+          applyEntryPlaybackState(entry);
+        });
+      }
+
+      function mountYouTubePlayer(entry) {
+        const init = () => {
+          const innerId = entry.hostId + '-yt';
+          const inner = document.createElement('div');
+          inner.id = innerId;
+          entry.hostEl.innerHTML = '';
+          entry.hostEl.appendChild(inner);
+
+          const origin = window.location.origin && window.location.origin.startsWith('http')
+            ? window.location.origin
+            : undefined;
+
+          const player = new YT.Player(innerId, {
+            width: '100%',
+            height: '100%',
+            videoId: entry.sourceId,
+            playerVars: {
+              autoplay: 1,
+              mute: entry.isMuted ? 1 : 0,
+              playsinline: 1,
+              enablejsapi: 1,
+              rel: 0,
+              modestbranding: 1,
+              cc_load_policy: 0,
+              vq: 'hd1080',
+              origin: origin
+            },
+            events: {
+              onReady: (ev) => {
+                entry.ready = true;
+                try {
+                  const iframe = ev.target.getIframe();
+                  if (iframe) {
+                    iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+                  }
+                  if (typeof ev.target.setPlaybackQuality === 'function') {
+                    ev.target.setPlaybackQuality('hd1080');
+                  }
+                  const data = ev.target.getVideoData && ev.target.getVideoData();
+                  if (data && data.title) {
+                    entry.displayName = data.title;
+                    entry.nameEl.textContent = data.title;
+                  }
+                } catch (e) {}
+                applyEntryPlaybackState(entry);
+              }
+            }
+          });
+          entry.player = player;
+        };
+
+        if (ytApiReady) {
+          init();
+        } else {
+          ytQueue.push(init);
+        }
+      }
+
+      function applyEntryPlaybackState(entry) {
+        if (!entry.player || !entry.ready) return;
+        try {
+          if (entry.platform === 'TWITCH') {
+            entry.player.setMuted(entry.isMuted);
+            if (!entry.isMuted && entry.player.getVolume && entry.player.getVolume() < 0.05) {
+              entry.player.setVolume(1.0);
+            }
+            if (entry.isPaused) {
+              entry.player.pause();
+            } else {
+              entry.player.play();
+            }
+          } else if (entry.platform === 'YOUTUBE') {
+            if (entry.isMuted) {
+              entry.player.mute();
+            } else {
+              entry.player.unMute();
+              if (entry.player.getVolume && entry.player.getVolume() < 5) {
+                entry.player.setVolume(100);
+              }
+            }
+            if (entry.isPaused) {
+              entry.player.pauseVideo();
+            } else {
+              entry.player.playVideo();
+            }
+          }
+        } catch (e) {}
+      }
+
+      function updateEntryVisuals(entry) {
+        entry.nameEl.textContent = entry.displayName;
+        entry.audioEl.textContent = entry.isMuted ? '' : '🔊';
+        if (!entry.isMuted && !entry.isPaused) {
+          entry.tileEl.classList.add('active-audio');
+        } else {
+          entry.tileEl.classList.remove('active-audio');
+        }
+      }
+
+      function destroyEntry(streamId) {
+        const entry = entries.get(streamId);
+        if (!entry) return;
+        try {
+          if (entry.player && entry.platform === 'YOUTUBE' && entry.player.destroy) {
+            entry.player.destroy();
+          }
+        } catch (e) {}
+        if (entry.tileEl.parentNode) {
+          entry.tileEl.parentNode.removeChild(entry.tileEl);
+        }
+        entries.delete(streamId);
+      }
+
+      /**
+       * Exact MultiTwitch 16:9 grid optimizer for the TV viewport.
+       */
+      function optimizeLayout() {
+        const W = window.innerWidth;
+        const H = window.innerHeight;
+
+        const visibleStreams = focusedStreamId
+          ? currentStreams.filter((s) => s.id === focusedStreamId)
+          : currentStreams;
+
+        const effectiveVisible = visibleStreams.length > 0 ? visibleStreams : currentStreams;
+        const visibleIds = new Set(effectiveVisible.map((s) => s.id));
+
+        // Pause and hide off-screen streams (e.g., when focusing 1 stream on TV)
+        entries.forEach((entry, id) => {
+          const isVisible = visibleIds.has(id);
+          entry.isPaused = !isVisible;
+          if (!isVisible) {
+            entry.tileEl.classList.add('offscreen');
+          } else {
+            entry.tileEl.classList.remove('offscreen');
+          }
+          applyEntryPlaybackState(entry);
+          updateEntryVisuals(entry);
+        });
+
+        const N = effectiveVisible.length;
+        if (N === 0) {
+          splash.classList.remove('hidden');
+          return;
+        }
+        splash.classList.add('hidden');
+
+        let bestCols = 1;
+        let bestRows = N;
+        let bestW = 0;
+        let bestH = 0;
+        let bestArea = -1;
+
+        for (let cols = 1; cols <= N; cols++) {
+          const rows = Math.ceil(N / cols);
+          const availW = Math.max(1, (W - SPACING * (cols - 1)) / cols);
+          const availH = Math.max(1, (H - SPACING * (rows - 1)) / rows);
+          let cw, ch;
+          if (availW / availH > ASPECT_RATIO) {
+            ch = availH;
+            cw = ch * ASPECT_RATIO;
+          } else {
+            cw = availW;
+            ch = cw / ASPECT_RATIO;
+          }
+          const area = cw * ch;
+          if (area > bestArea) {
+            bestArea = area;
+            bestCols = cols;
+            bestRows = rows;
+            bestW = Math.floor(cw);
+            bestH = Math.floor(ch);
+          }
+        }
+
+        const totalGridH = bestRows * bestH + SPACING * (bestRows - 1);
+        const startY = Math.max(0, Math.round((H - totalGridH) / 2));
+
+        effectiveVisible.forEach((stream, index) => {
+          const entry = entries.get(stream.id);
+          if (!entry) return;
+          const row = Math.floor(index / bestCols);
+          const col = index % bestCols;
+          const itemsInRow = Math.min(bestCols, N - row * bestCols);
+          const rowW = itemsInRow * bestW + SPACING * (itemsInRow - 1);
+          const rowStartX = Math.max(0, Math.round((W - rowW) / 2));
+
+          entry.tileEl.style.left = (rowStartX + col * (bestW + SPACING)) + 'px';
+          entry.tileEl.style.top = (startY + row * (bestH + SPACING)) + 'px';
+          entry.tileEl.style.width = bestW + 'px';
+          entry.tileEl.style.height = bestH + 'px';
+        });
+      }
+
+      function applySyncState(payload) {
+        const nextStreams = Array.isArray(payload.streams) ? payload.streams : [];
+        const nextFocused = payload.focusedStreamId || null;
+
+        const prevFocused = focusedStreamId;
+        currentStreams = nextStreams;
+        focusedStreamId = nextFocused;
+
+        const nextIds = new Set(nextStreams.map((s) => s.id));
+        for (const existingId of Array.from(entries.keys())) {
+          if (!nextIds.has(existingId)) {
+            destroyEntry(existingId);
+          }
+        }
+
+        for (const stream of nextStreams) {
+          let entry = entries.get(stream.id);
+          if (!entry) {
+            entry = createStreamEntry(stream);
+          } else {
+            entry.isMuted = !!stream.isMuted;
+            if (stream.displayName) {
+              entry.displayName = stream.displayName;
+            }
+          }
+          updateEntryVisuals(entry);
+        }
+
+        optimizeLayout();
+        flashBadges();
+
+        if (payload.toast) {
+          showToast(payload.toast);
+        } else if (prevFocused !== nextFocused && nextStreams.length > 1) {
+          if (nextFocused) {
+            const focusedEntry = entries.get(nextFocused);
+            showToast('Focus: ' + (focusedEntry ? focusedEntry.displayName : nextFocused));
+          } else {
+            showToast('Grid View (' + nextStreams.length + ' streams)');
+          }
+        }
+      }
+
+      function handleMessage(data) {
+        if (!data) return;
+        const msg = typeof data === 'string' ? JSON.parse(data) : data;
+        if (msg.type === 'SYNC_STATE') {
+          applySyncState(msg);
+        } else if (msg.type === 'RELOAD' && msg.streamId) {
+          const entry = entries.get(msg.streamId);
+          if (entry) {
+            mountPlayer(entry);
+            showToast('Reloading ' + entry.displayName + '...');
+          }
+        }
+      }
+
+      window.addEventListener('resize', optimizeLayout);
+
+      // Initialize Google Cast CAF v3 Receiver when running on a Chromecast
+      if (window.cast && window.cast.framework && window.cast.framework.CastReceiverContext) {
+        const castContext = cast.framework.CastReceiverContext.getInstance();
+        const options = new cast.framework.CastReceiverOptions();
+        // Keep Chromecast alive while embedded Twitch/YouTube players are running
+        options.disableIdleTimeout = true;
+        options.customNamespaces = {
+          [NAMESPACE]: cast.framework.system.MessageType.JSON
+        };
+
+        castContext.addCustomMessageListener(NAMESPACE, (event) => {
+          try {
+            handleMessage(event.data);
+          } catch (err) {
+            console.error('MultiTwitch Cast message error:', err);
+          }
+        });
+
+        castContext.start(options);
+      }
+
+      // Optional browser preview mode: receiver.html?demo=saltydolphin,yt:jfKfPfyJRdk
+      const params = new URLSearchParams(window.location.search);
+      const demo = params.get('demo');
+      if (demo) {
+        const parsed = demo.split(',').map((raw, idx) => {
+          const trimmed = raw.trim();
+          if (trimmed.startsWith('yt:')) {
+            const vid = trimmed.slice(3);
+            return { id: 'yt:' + vid, platform: 'YOUTUBE', sourceId: vid, displayName: 'YouTube (' + vid + ')', isMuted: idx !== 0 };
+          }
+          return { id: 'twitch:' + trimmed, platform: 'TWITCH', sourceId: trimmed, displayName: trimmed, isMuted: idx !== 0 };
+        });
+        applySyncState({ type: 'SYNC_STATE', streams: parsed, focusedStreamId: null });
+      }
+    })();
+  </script>
+</body>
+</html>
