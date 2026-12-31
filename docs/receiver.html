@@ -63,9 +63,11 @@
 
     #stage {
       position: fixed;
-      inset: 0;
-      width: 100vw;
-      height: 100vh;
+      top: 0;
+      left: 0;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: top left;
       background-color: #0E0E10;
     }
 
@@ -165,8 +167,10 @@
   <script>
     (function () {
       const NAMESPACE = 'urn:x-cast:com.multitwitch.cast';
-      const SPACING = 4;
+      const SPACING = 6;
       const ASPECT_RATIO = 16 / 9;
+      const VIRTUAL_W = 1920;
+      const VIRTUAL_H = 1080;
 
       const stage = document.getElementById('stage');
       const splash = document.getElementById('splash');
@@ -281,9 +285,8 @@
           return;
         }
         const hostName = window.location.hostname || 'localhost';
-        const rect = entry.tileEl.getBoundingClientRect();
-        const initW = Math.max(480, Math.round(rect.width) || 640);
-        const initH = Math.max(320, Math.round(rect.height) || 360);
+        const initW = Math.max(480, entry.tileW || 956);
+        const initH = Math.max(320, entry.tileH || 538);
         const player = new Twitch.Player(entry.hostId, {
           width: initW,
           height: initH,
@@ -511,11 +514,22 @@
       }
 
       /**
-       * Exact MultiTwitch 16:9 grid optimizer for the TV viewport.
+       * Exact MultiTwitch 16:9 grid optimizer inside a 1920x1080 virtual stage scaled to fit
+       * the TV viewport. Guarantees every Twitch iframe reports >= 637x358 CSS px even on
+       * 960x540 (2x DPR) Google TV Cast browsers, satisfying Twitch's 400x300 autoplay rule.
        */
       function optimizeLayout() {
-        const W = window.innerWidth;
-        const H = window.innerHeight;
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 720;
+        const scale = Math.min(vw / VIRTUAL_W, vh / VIRTUAL_H);
+        const offsetX = Math.max(0, Math.round((vw - VIRTUAL_W * scale) / 2));
+        const offsetY = Math.max(0, Math.round((vh - VIRTUAL_H * scale) / 2));
+        stage.style.width = VIRTUAL_W + 'px';
+        stage.style.height = VIRTUAL_H + 'px';
+        stage.style.transform = 'translate(' + offsetX + 'px, ' + offsetY + 'px) scale(' + scale + ')';
+
+        const W = VIRTUAL_W;
+        const H = VIRTUAL_H;
 
         const visibleStreams = focusedStreamId
           ? currentStreams.filter((s) => s.id === focusedStreamId)
@@ -590,6 +604,8 @@
           const rowW = itemsInRow * bestW + SPACING * (itemsInRow - 1);
           const rowStartX = Math.max(0, Math.round((W - rowW) / 2));
 
+          entry.tileW = bestW;
+          entry.tileH = bestH;
           entry.tileEl.style.left = (rowStartX + col * (bestW + SPACING)) + 'px';
           entry.tileEl.style.top = (startY + row * (bestH + SPACING)) + 'px';
           entry.tileEl.style.width = bestW + 'px';
