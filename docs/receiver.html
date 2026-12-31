@@ -71,10 +71,12 @@
 
     .stream-tile {
       position: absolute;
+      display: block;
+      visibility: visible;
+      opacity: 1;
       background: #000000;
       overflow: hidden;
       border: 2px solid #26262C;
-      transition: left 0.2s ease, top 0.2s ease, width 0.2s ease, height 0.2s ease;
     }
     .stream-tile.active-audio {
       border-color: #9146FF;
@@ -89,36 +91,16 @@
       pointer-events: none;
     }
     .player-host, .player-host iframe {
+      display: block;
+      visibility: visible;
+      opacity: 1;
       width: 100% !important;
       height: 100% !important;
       border: 0;
-      display: block;
     }
 
     .tile-badge {
-      position: absolute;
-      top: 12px;
-      left: 12px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 5px 12px;
-      border-radius: 8px;
-      background: rgba(14, 14, 16, 0.78);
-      font-size: 16px;
-      font-weight: 600;
-      color: #EFEFF1;
-      max-width: 75%;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      opacity: 1;
-      transition: opacity 0.4s ease;
-      pointer-events: none;
-      z-index: 3;
-    }
-    .tile-badge.faded {
-      opacity: 0;
+      display: none;
     }
     .tile-dot {
       width: 9px;
@@ -299,17 +281,21 @@
           return;
         }
         const hostName = window.location.hostname || 'localhost';
+        const rect = entry.tileEl.getBoundingClientRect();
+        const initW = Math.max(480, Math.round(rect.width) || 640);
+        const initH = Math.max(320, Math.round(rect.height) || 360);
         const player = new Twitch.Player(entry.hostId, {
-          width: '100%',
-          height: '100%',
+          width: initW,
+          height: initH,
           channel: entry.sourceId,
           parent: [hostName],
           autoplay: true,
           // Always initialize muted so Chromecast Chromium never blocks autoplay;
-          // we unmute the active audio stream once PLAYING starts.
+          // only unmute once Twitch.Player.PLAYING actually fires.
           muted: true
         });
         entry.player = player;
+        entry.hasStartedPlaying = false;
 
         player.addEventListener(Twitch.Player.READY, () => {
           entry.ready = true;
@@ -317,15 +303,30 @@
         });
 
         player.addEventListener(Twitch.Player.PLAYING, () => {
+          entry.hasStartedPlaying = true;
           if (!entry.isPaused && !entry.isMuted) {
-            try {
-              player.setMuted(false);
-              if (player.getVolume && player.getVolume() < 0.05) {
-                player.setVolume(1.0);
-              }
-            } catch (e) {}
+            setTimeout(() => {
+              if (!entry.player || entry.isPaused || entry.isMuted) return;
+              try {
+                player.setMuted(false);
+                if (player.getVolume && player.getVolume() < 0.05) {
+                  player.setVolume(1.0);
+                }
+              } catch (e) {}
+            }, 300);
           }
         });
+
+        if (Twitch.Player.PLAYBACK_BLOCKED) {
+          player.addEventListener(Twitch.Player.PLAYBACK_BLOCKED, () => {
+            if (!entry.isPaused) {
+              try {
+                player.setMuted(true);
+                player.play();
+              } catch (e) {}
+            }
+          });
+        }
       }
 
       function mountYouTubePlayer(entry) {
@@ -405,23 +406,25 @@
         }
         try {
           if (entry.platform === 'TWITCH') {
+            // Keep muted while starting; PLAYING listener handles unmuting once video is live.
             entry.player.setMuted(true);
             entry.player.play();
-            setTimeout(() => {
-              if (!entry.player || entry.isPaused) return;
-              try {
-                if (entry.player.isPaused && entry.player.isPaused()) {
-                  entry.player.setMuted(true);
-                  entry.player.play();
-                }
-                if (!entry.isMuted) {
-                  entry.player.setMuted(false);
-                  if (entry.player.getVolume && entry.player.getVolume() < 0.05) {
-                    entry.player.setVolume(1.0);
+            [500, 1500, 3000].forEach((delayMs) => {
+              setTimeout(() => {
+                if (!entry.player || entry.isPaused) return;
+                try {
+                  if (entry.player.isPaused && entry.player.isPaused()) {
+                    entry.player.setMuted(true);
+                    entry.player.play();
+                  } else if (!entry.isMuted && entry.hasStartedPlaying) {
+                    entry.player.setMuted(false);
+                    if (entry.player.getVolume && entry.player.getVolume() < 0.05) {
+                      entry.player.setVolume(1.0);
+                    }
                   }
-                }
-              } catch (e) {}
-            }, 600);
+                } catch (e) {}
+              }, delayMs);
+            });
           } else if (entry.platform === 'YOUTUBE') {
             entry.player.mute();
             entry.player.playVideo();
@@ -449,14 +452,21 @@
         if (!entry.player || !entry.ready) return;
         try {
           if (entry.platform === 'TWITCH') {
-            entry.player.setMuted(entry.isMuted);
-            if (!entry.isMuted && entry.player.getVolume && entry.player.getVolume() < 0.05) {
-              entry.player.setVolume(1.0);
-            }
             if (entry.isPaused) {
+              entry.player.setMuted(true);
               entry.player.pause();
             } else {
-              entry.player.play();
+              // Only unmute if already playing; otherwise let PLAYING listener unmute safely
+              if (entry.hasStartedPlaying || entry.isMuted) {
+                entry.player.setMuted(entry.isMuted);
+                if (!entry.isMuted && entry.player.getVolume && entry.player.getVolume() < 0.05) {
+                  entry.player.setVolume(1.0);
+                }
+              }
+              if (entry.player.isPaused && entry.player.isPaused()) {
+                entry.player.setMuted(true);
+                entry.player.play();
+              }
             }
           } else if (entry.platform === 'YOUTUBE') {
             if (entry.isMuted) {
