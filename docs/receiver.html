@@ -63,11 +63,9 @@
 
     #stage {
       position: fixed;
-      top: 0;
-      left: 0;
-      width: 1920px;
-      height: 1080px;
-      transform-origin: top left;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
       background-color: #0E0E10;
     }
 
@@ -167,10 +165,11 @@
   <script>
     (function () {
       const NAMESPACE = 'urn:x-cast:com.multitwitch.cast';
-      const SPACING = 6;
+      const SPACING = 4;
       const ASPECT_RATIO = 16 / 9;
-      const VIRTUAL_W = 1920;
-      const VIRTUAL_H = 1080;
+      // Twitch embeds require >= 400x300 in real viewport pixels to allow autoplay.
+      const MIN_EMBED_W = 420;
+      const MIN_EMBED_H = 320;
 
       const stage = document.getElementById('stage');
       const splash = document.getElementById('splash');
@@ -285,8 +284,8 @@
           return;
         }
         const hostName = window.location.hostname || 'localhost';
-        const initW = Math.max(480, entry.tileW || 956);
-        const initH = Math.max(320, entry.tileH || 538);
+        const initW = Math.max(MIN_EMBED_W, entry.tileW || 478);
+        const initH = Math.max(MIN_EMBED_H, entry.tileH || 320);
         const player = new Twitch.Player(entry.hostId, {
           width: initW,
           height: initH,
@@ -514,22 +513,13 @@
       }
 
       /**
-       * Exact MultiTwitch 16:9 grid optimizer inside a 1920x1080 virtual stage scaled to fit
-       * the TV viewport. Guarantees every Twitch iframe reports >= 637x358 CSS px even on
-       * 960x540 (2x DPR) Google TV Cast browsers, satisfying Twitch's 400x300 autoplay rule.
+       * Exact MultiTwitch 16:9 grid optimizer in native TV viewport coordinates, with a
+       * 420x320 minimum iframe box when space allows so Twitch's 400x300 autoplay rule
+       * passes even on 960x540 (2x DPR) Google TV Cast browsers.
        */
       function optimizeLayout() {
-        const vw = window.innerWidth || 1280;
-        const vh = window.innerHeight || 720;
-        const scale = Math.min(vw / VIRTUAL_W, vh / VIRTUAL_H);
-        const offsetX = Math.max(0, Math.round((vw - VIRTUAL_W * scale) / 2));
-        const offsetY = Math.max(0, Math.round((vh - VIRTUAL_H * scale) / 2));
-        stage.style.width = VIRTUAL_W + 'px';
-        stage.style.height = VIRTUAL_H + 'px';
-        stage.style.transform = 'translate(' + offsetX + 'px, ' + offsetY + 'px) scale(' + scale + ')';
-
-        const W = VIRTUAL_W;
-        const H = VIRTUAL_H;
+        const W = window.innerWidth || 960;
+        const H = window.innerHeight || 540;
 
         const visibleStreams = focusedStreamId
           ? currentStreams.filter((s) => s.id === focusedStreamId)
@@ -568,6 +558,8 @@
         let bestRows = N;
         let bestW = 0;
         let bestH = 0;
+        let bestAvailW = W;
+        let bestAvailH = H;
         let bestArea = -1;
 
         for (let cols = 1; cols <= N; cols++) {
@@ -589,7 +581,17 @@
             bestRows = rows;
             bestW = Math.floor(cw);
             bestH = Math.floor(ch);
+            bestAvailW = Math.floor(availW);
+            bestAvailH = Math.floor(availH);
           }
+        }
+
+        // Bump iframe box to >= 420x320 when space allows (Twitch letterboxes 16:9 cleanly inside)
+        if (bestH < MIN_EMBED_H && bestAvailH >= MIN_EMBED_H) {
+          bestH = MIN_EMBED_H;
+        }
+        if (bestW < MIN_EMBED_W && bestAvailW >= MIN_EMBED_W) {
+          bestW = MIN_EMBED_W;
         }
 
         const totalGridH = bestRows * bestH + SPACING * (bestRows - 1);
