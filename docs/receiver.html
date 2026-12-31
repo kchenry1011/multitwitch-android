@@ -26,7 +26,6 @@
       gap: 18px;
       background: radial-gradient(circle at center, #1c162b 0%, #0E0E10 70%);
       z-index: 5;
-      transition: opacity 0.35s ease;
     }
     #splash.hidden {
       display: none;
@@ -99,29 +98,9 @@
       border: 0;
     }
 
-    .tile-badge {
-      display: none;
-    }
-    .tile-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      flex-shrink: 0;
-      background: #9146FF;
-    }
-    .stream-tile.youtube .tile-dot {
-      background: #FF0033;
-    }
-    .audio-tag {
-      font-size: 13px;
-      color: #BF94FF;
-      font-weight: 700;
-    }
-    .stream-tile.youtube .audio-tag {
-      color: #FF6B81;
-    }
-
+    /* Completely out of DOM paint tree unless actively shown */
     #osd-toast {
+      display: none;
       position: fixed;
       top: 24px;
       left: 50%;
@@ -134,26 +113,10 @@
       font-weight: 600;
       color: #EFEFF1;
       z-index: 20;
-      opacity: 0;
-      transition: opacity 0.25s ease;
       pointer-events: none;
     }
     #osd-toast.visible {
-      opacity: 1;
-    }
-
-    #diag-bar {
-      position: fixed;
-      bottom: 8px;
-      left: 12px;
-      padding: 4px 10px;
-      border-radius: 6px;
-      background: rgba(0, 0, 0, 0.72);
-      color: #ADADB8;
-      font-size: 13px;
-      font-family: monospace;
-      z-index: 25;
-      pointer-events: none;
+      display: block;
     }
   </style>
 </head>
@@ -165,12 +128,11 @@
       </div>
       <div class="brand-title">MultiTwitch</div>
     </div>
-    <div class="brand-sub" id="splash-status">Ready — pick streams on your phone to cast</div>
+    <div class="brand-sub" id="splash-status">Ready (v6) — pick streams on your phone to cast</div>
   </div>
 
   <div id="stage"></div>
   <div id="osd-toast"></div>
-  <div id="diag-bar"></div>
 
   <!-- Google Cast Web Receiver SDK v3 (CAF) -->
   <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
@@ -182,33 +144,19 @@
       const NAMESPACE = 'urn:x-cast:com.multitwitch.cast';
       const SPACING = 4;
       const ASPECT_RATIO = 16 / 9;
-      // Twitch embeds require >= 400x300 in real viewport pixels to allow autoplay.
       const MIN_EMBED_W = 420;
       const MIN_EMBED_H = 320;
 
       const stage = document.getElementById('stage');
       const splash = document.getElementById('splash');
       const osdToast = document.getElementById('osd-toast');
-      const diagBar = document.getElementById('diag-bar');
 
-      function updateDiag() {
-        const parts = ['vp=' + window.innerWidth + 'x' + window.innerHeight + ' dpr=' + (window.devicePixelRatio || 1)];
-        entries.forEach((e) => {
-          parts.push(e.sourceId + ':' + (e.tileW || 0) + 'x' + (e.tileH || 0) + '[' + (e.diagState || 'INIT') + ']');
-        });
-        diagBar.textContent = parts.join(' | ');
-      }
-
-      // Active state synced from the Android sender
       let currentStreams = [];
       let focusedStreamId = null;
-      let badgeFadeTimer = null;
       let toastTimer = null;
 
-      // Live player entries keyed by canonical stream id ("twitch:foo" / "yt:bar")
       const entries = new Map();
 
-      // Load YouTube IFrame API asynchronously
       let ytApiReady = false;
       const ytQueue = [];
       window.onYouTubeIframeAPIReady = function () {
@@ -229,17 +177,7 @@
         osdToast.textContent = text;
         osdToast.classList.add('visible');
         clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => osdToast.classList.remove('visible'), 2500);
-      }
-
-      function flashBadges() {
-        entries.forEach((entry) => {
-          entry.badgeEl.classList.remove('faded');
-        });
-        clearTimeout(badgeFadeTimer);
-        badgeFadeTimer = setTimeout(() => {
-          entries.forEach((entry) => entry.badgeEl.classList.add('faded'));
-        }, 4000);
+        toastTimer = setTimeout(() => osdToast.classList.remove('visible'), 2200);
       }
 
       function createStreamEntry(stream) {
@@ -252,20 +190,8 @@
         hostEl.className = 'player-host';
         hostEl.id = hostId;
 
-        const badgeEl = document.createElement('div');
-        badgeEl.className = 'tile-badge';
-        const dotEl = document.createElement('span');
-        dotEl.className = 'tile-dot';
-        const nameEl = document.createElement('span');
-        nameEl.textContent = stream.displayName || stream.sourceId;
-        const audioEl = document.createElement('span');
-        audioEl.className = 'audio-tag';
-        badgeEl.appendChild(dotEl);
-        badgeEl.appendChild(nameEl);
-        badgeEl.appendChild(audioEl);
-
+        // Keep zero overlay elements inside tileEl so Twitch's visibility check never triggers
         tileEl.appendChild(hostEl);
-        tileEl.appendChild(badgeEl);
         stage.appendChild(tileEl);
 
         const entry = {
@@ -276,13 +202,11 @@
           isMuted: !!stream.isMuted,
           isPaused: false,
           ready: false,
+          hasStartedPlaying: false,
           player: null,
           tileEl,
           hostEl,
-          hostId,
-          badgeEl,
-          nameEl,
-          audioEl
+          hostId
         };
 
         entries.set(stream.id, entry);
@@ -293,6 +217,7 @@
       function mountPlayer(entry) {
         entry.hostEl.innerHTML = '';
         entry.ready = false;
+        entry.hasStartedPlaying = false;
         entry.player = null;
 
         if (entry.platform === 'TWITCH') {
@@ -308,34 +233,23 @@
           return;
         }
         const hostName = window.location.hostname || 'localhost';
-        const initW = Math.max(MIN_EMBED_W, entry.tileW || 478);
-        const initH = Math.max(MIN_EMBED_H, entry.tileH || 320);
         const player = new Twitch.Player(entry.hostId, {
-          width: initW,
-          height: initH,
+          width: '100%',
+          height: '100%',
           channel: entry.sourceId,
           parent: [hostName],
           autoplay: true,
-          // Always initialize muted so Chromecast Chromium never blocks autoplay;
-          // only unmute once Twitch.Player.PLAYING actually fires.
           muted: true
         });
         entry.player = player;
-        entry.hasStartedPlaying = false;
-        entry.diagState = 'MOUNTED';
-        updateDiag();
 
         player.addEventListener(Twitch.Player.READY, () => {
           entry.ready = true;
-          entry.diagState = 'READY';
-          updateDiag();
           startAndSyncEntry(entry);
         });
 
         player.addEventListener(Twitch.Player.PLAYING, () => {
           entry.hasStartedPlaying = true;
-          entry.diagState = 'PLAYING';
-          updateDiag();
           if (!entry.isPaused && !entry.isMuted) {
             setTimeout(() => {
               if (!entry.player || entry.isPaused || entry.isMuted) return;
@@ -345,21 +259,12 @@
                   player.setVolume(1.0);
                 }
               } catch (e) {}
-            }, 300);
+            }, 350);
           }
         });
 
-        if (Twitch.Player.PAUSE) {
-          player.addEventListener(Twitch.Player.PAUSE, () => {
-            entry.diagState = 'PAUSED';
-            updateDiag();
-          });
-        }
-
         if (Twitch.Player.PLAYBACK_BLOCKED) {
           player.addEventListener(Twitch.Player.PLAYBACK_BLOCKED, () => {
-            entry.diagState = 'BLOCKED';
-            updateDiag();
             if (!entry.isPaused) {
               try {
                 player.setMuted(true);
@@ -388,7 +293,6 @@
             videoId: entry.sourceId,
             playerVars: {
               autoplay: 1,
-              // Always start muted to pass Chromecast autoplay policy, then unmute on PLAYING
               mute: 1,
               playsinline: 1,
               enablejsapi: 1,
@@ -412,19 +316,21 @@
                   const data = ev.target.getVideoData && ev.target.getVideoData();
                   if (data && data.title) {
                     entry.displayName = data.title;
-                    entry.nameEl.textContent = data.title;
                   }
                 } catch (e) {}
                 startAndSyncEntry(entry);
               },
               onStateChange: (ev) => {
-                if (ev.data === 1 && !entry.isPaused && !entry.isMuted) {
-                  try {
-                    ev.target.unMute();
-                    if (ev.target.getVolume && ev.target.getVolume() < 5) {
-                      ev.target.setVolume(100);
-                    }
-                  } catch (e) {}
+                if (ev.data === 1) {
+                  entry.hasStartedPlaying = true;
+                  if (!entry.isPaused && !entry.isMuted) {
+                    try {
+                      ev.target.unMute();
+                      if (ev.target.getVolume && ev.target.getVolume() < 5) {
+                        ev.target.setVolume(100);
+                      }
+                    } catch (e) {}
+                  }
                 }
               }
             }
@@ -447,7 +353,6 @@
         }
         try {
           if (entry.platform === 'TWITCH') {
-            // Keep muted while starting; PLAYING listener handles unmuting once video is live.
             entry.player.setMuted(true);
             entry.player.play();
             [500, 1500, 3000].forEach((delayMs) => {
@@ -497,7 +402,6 @@
               entry.player.setMuted(true);
               entry.player.pause();
             } else {
-              // Only unmute if already playing; otherwise let PLAYING listener unmute safely
               if (entry.hasStartedPlaying || entry.isMuted) {
                 entry.player.setMuted(entry.isMuted);
                 if (!entry.isMuted && entry.player.getVolume && entry.player.getVolume() < 0.05) {
@@ -528,8 +432,6 @@
       }
 
       function updateEntryVisuals(entry) {
-        entry.nameEl.textContent = entry.displayName;
-        entry.audioEl.textContent = entry.isMuted ? '' : '🔊';
         if (!entry.isMuted && !entry.isPaused) {
           entry.tileEl.classList.add('active-audio');
         } else {
@@ -551,14 +453,9 @@
         entries.delete(streamId);
       }
 
-      /**
-       * Exact MultiTwitch 16:9 grid optimizer in native TV viewport coordinates, with a
-       * 420x320 minimum iframe box when space allows so Twitch's 400x300 autoplay rule
-       * passes even on 960x540 (2x DPR) Google TV Cast browsers.
-       */
       function optimizeLayout() {
-        const W = window.innerWidth || 960;
-        const H = window.innerHeight || 540;
+        const W = window.innerWidth || 1280;
+        const H = window.innerHeight || 720;
 
         const visibleStreams = focusedStreamId
           ? currentStreams.filter((s) => s.id === focusedStreamId)
@@ -567,7 +464,6 @@
         const effectiveVisible = visibleStreams.length > 0 ? visibleStreams : currentStreams;
         const visibleIds = new Set(effectiveVisible.map((s) => s.id));
 
-        // Pause and hide off-screen streams (e.g., when focusing 1 stream on TV)
         entries.forEach((entry, id) => {
           const isVisible = visibleIds.has(id);
           const wasPaused = entry.isPaused;
@@ -625,7 +521,6 @@
           }
         }
 
-        // Bump iframe box to >= 420x320 when space allows (Twitch letterboxes 16:9 cleanly inside)
         if (bestH < MIN_EMBED_H && bestAvailH >= MIN_EMBED_H) {
           bestH = MIN_EMBED_H;
         }
@@ -652,7 +547,6 @@
           entry.tileEl.style.width = bestW + 'px';
           entry.tileEl.style.height = bestH + 'px';
         });
-        updateDiag();
       }
 
       function applySyncState(payload) {
@@ -685,23 +579,22 @@
           updateEntryVisuals(entry);
         }
 
-        // Size all tiles and hide #splash BEFORE mounting players so Twitch's
-        // embed visibility & size autoplay checks pass immediately.
         optimizeLayout();
 
+        // Stagger mounting slightly so multiple Twitch players don't contend at startup
         if (newlyCreated.length > 0) {
           requestAnimationFrame(() => {
             requestAnimationFrame(() => {
-              newlyCreated.forEach((entry) => {
-                if (entries.has(entry.id) && !entry.player) {
-                  mountPlayer(entry);
-                }
+              newlyCreated.forEach((entry, idx) => {
+                setTimeout(() => {
+                  if (entries.has(entry.id) && !entry.player) {
+                    mountPlayer(entry);
+                  }
+                }, idx * 900);
               });
             });
           });
         }
-
-        flashBadges();
 
         if (payload.toast) {
           showToast(payload.toast);
@@ -731,11 +624,9 @@
 
       window.addEventListener('resize', optimizeLayout);
 
-      // Initialize Google Cast CAF v3 Receiver when running on a Chromecast
       if (window.cast && window.cast.framework && window.cast.framework.CastReceiverContext) {
         const castContext = cast.framework.CastReceiverContext.getInstance();
         const options = new cast.framework.CastReceiverOptions();
-        // Keep Chromecast alive while embedded Twitch/YouTube players are running
         options.disableIdleTimeout = true;
         options.customNamespaces = {
           [NAMESPACE]: cast.framework.system.MessageType.JSON
@@ -752,7 +643,6 @@
         castContext.start(options);
       }
 
-      // Optional browser preview mode: receiver.html?demo=saltydolphin,yt:jfKfPfyJRdk
       const params = new URLSearchParams(window.location.search);
       const demo = params.get('demo');
       if (demo) {
